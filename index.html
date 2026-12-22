@@ -356,17 +356,27 @@
 
   /* ---------- mixer ---------- */
   .mixer{margin:0 0 12px; border:1px solid var(--line); background:var(--panel); border-radius:16px; padding:2px 12px; flex:none; min-width:0}
-  .mix-row{display:flex; align-items:center; gap:8px; padding:3px 0; min-width:0}
+  .mix-row{display:flex; flex-direction:column; gap:5px; padding:6px 0; min-width:0}
   .mix-row + .mix-row{border-top:1px solid var(--line)}
+  .mix-head{display:flex; align-items:center; gap:8px; min-width:0}
   .mute{width:44px; height:44px; flex:none; border-radius:12px; border:1px solid var(--line2); background:var(--panel2); color:var(--dim); display:grid; place-items:center; padding:0}
   .mute svg{width:20px; height:20px}
   .mute .snd-off{display:none}
   .mute[aria-pressed="true"]{color:#F6C57C; border-color:rgba(242,180,85,.55); background:rgba(242,180,85,.1)}
   .mute[aria-pressed="true"] .snd-on{display:none}
   .mute[aria-pressed="true"] .snd-off{display:block}
-  .mix-name{font-size:12.5px; font-weight:600; color:var(--dim); width:52px; flex:none}
-  .mix-row input[type=range]{flex:1 1 auto; min-width:0; height:44px; margin:0; accent-color:var(--amber); touch-action:pan-y}
-  .mix-row b{font-family:'JetBrains Mono',ui-monospace,monospace; font-size:12.5px; color:var(--dim); width:36px; text-align:right; font-variant-numeric:tabular-nums}
+  .mix-name{font-size:12.5px; font-weight:600; color:var(--dim); flex:1 1 auto; min-width:0; white-space:nowrap}
+  .mix-row input[type=range]{display:block; width:100%; min-width:0; height:44px; margin:0; accent-color:var(--amber); touch-action:pan-y}
+  .mix-row b{font-family:'JetBrains Mono',ui-monospace,monospace; font-size:12.5px; color:var(--dim); width:36px; flex:none; text-align:right; font-variant-numeric:tabular-nums}
+  .vol-steps{display:flex; align-items:center; gap:6px; flex:none}
+  .vol-step{
+    width:44px; height:44px; flex:none; border-radius:12px; border:1px solid var(--line2);
+    background:var(--panel2); color:var(--dim); display:grid; place-items:center; padding:0;
+    font-size:20px; font-weight:600; line-height:1; touch-action:manipulation;
+    -webkit-user-select:none; user-select:none;
+    transition:border-color .15s, color .15s, background .15s, transform .06s;
+  }
+  .vol-step:active{background:#1b1e24; color:var(--ink); border-color:#4a4f58; transform:scale(.96)}
   .mix-row.is-muted input[type=range]{opacity:.4}
   .mix-row.is-muted .mix-name{color:var(--faint)}
 
@@ -456,10 +466,11 @@
   .auto-row .stepper{width:152px}
   .auto-row.off{opacity:.38}
 
-  .vol-row{display:flex; align-items:center; gap:12px; margin-top:10px}
-  .vol-row span{font-size:12.5px; color:var(--dim); flex:none}
-  .vol-row input{flex:1 1 auto; min-width:0; accent-color:var(--amber); height:44px; margin:0}
-  .vol-row b{font-family:'JetBrains Mono',ui-monospace,monospace; font-size:12.5px; color:var(--dim); width:36px; text-align:right}
+  .vol-row{display:flex; flex-direction:column; gap:5px; margin-top:10px; min-width:0}
+  .vol-head{display:flex; align-items:center; gap:10px; min-width:0}
+  .vol-head span{font-size:12.5px; color:var(--dim); flex:1 1 auto; min-width:0}
+  .vol-row input[type=range]{display:block; width:100%; min-width:0; accent-color:var(--amber); height:44px; margin:0; touch-action:pan-y}
+  .vol-row b{font-family:'JetBrains Mono',ui-monospace,monospace; font-size:12.5px; color:var(--dim); width:36px; flex:none; text-align:right; font-variant-numeric:tabular-nums}
 
   .switch{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 0; font-size:14px; color:var(--ink)}
   .switch input{width:20px; height:20px; accent-color:var(--amber); margin:0; flex:none}
@@ -750,28 +761,40 @@
 
   <section class="mixer" id="mixer" aria-label="볼륨">
     <div class="mix-row" id="songVolRow">
-      <button type="button" class="mute" id="muteSong" aria-pressed="false" aria-label="곡 소리 음소거" title="곡 소리 음소거">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M4 9.5h3l4.5-3.8v12.6L7 14.5H4z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-          <path class="snd-on" d="M14.5 9a4 4 0 0 1 0 6M17 6.6a7.2 7.2 0 0 1 0 10.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          <path class="snd-off" d="M15 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
-      </button>
-      <span class="mix-name">곡</span>
+      <div class="mix-head">
+        <button type="button" class="mute" id="muteSong" aria-pressed="false" aria-label="곡 소리 음소거" title="곡 소리 음소거">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 9.5h3l4.5-3.8v12.6L7 14.5H4z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <path class="snd-on" d="M14.5 9a4 4 0 0 1 0 6M17 6.6a7.2 7.2 0 0 1 0 10.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <path class="snd-off" d="M15 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <span class="mix-name">곡</span>
+        <b id="songVolNum">80</b>
+        <div class="vol-steps">
+          <button type="button" class="vol-step" id="songVolDown" data-vol="song" data-dir="-1" aria-label="곡 소리 볼륨 10 줄이기" title="10 줄이기">−</button>
+          <button type="button" class="vol-step" id="songVolUp" data-vol="song" data-dir="1" aria-label="곡 소리 볼륨 10 키우기" title="10 키우기">+</button>
+        </div>
+      </div>
       <input type="range" id="songVol" min="0" max="100" step="1" value="80" aria-label="곡 소리 볼륨">
-      <b id="songVolNum">80</b>
     </div>
     <div class="mix-row" id="metroVolRow">
-      <button type="button" class="mute" id="muteMetro" aria-pressed="false" aria-label="메트로놈 소리 음소거" title="메트로놈 소리 음소거">
-        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M4 9.5h3l4.5-3.8v12.6L7 14.5H4z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
-          <path class="snd-on" d="M14.5 9a4 4 0 0 1 0 6M17 6.6a7.2 7.2 0 0 1 0 10.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          <path class="snd-off" d="M15 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
-      </button>
-      <span class="mix-name">메트로놈</span>
+      <div class="mix-head">
+        <button type="button" class="mute" id="muteMetro" aria-pressed="false" aria-label="메트로놈 소리 음소거" title="메트로놈 소리 음소거">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 9.5h3l4.5-3.8v12.6L7 14.5H4z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <path class="snd-on" d="M14.5 9a4 4 0 0 1 0 6M17 6.6a7.2 7.2 0 0 1 0 10.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <path class="snd-off" d="M15 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <span class="mix-name">메트로놈</span>
+        <b id="metroVolNum">42</b>
+        <div class="vol-steps">
+          <button type="button" class="vol-step" id="metroVolDown" data-vol="metro" data-dir="-1" aria-label="메트로놈 소리 볼륨 10 줄이기" title="10 줄이기">−</button>
+          <button type="button" class="vol-step" id="metroVolUp" data-vol="metro" data-dir="1" aria-label="메트로놈 소리 볼륨 10 키우기" title="10 키우기">+</button>
+        </div>
+      </div>
       <input type="range" id="metroVol" min="0" max="200" step="1" value="42" aria-label="메트로놈 소리 볼륨">
-      <b id="metroVolNum">42</b>
     </div>
   </section>
 
@@ -823,10 +846,16 @@
       <div class="group">
         <div class="group-head"><span>메트로놈 소리</span></div>
         <div class="seg-ctl" id="sounds"></div>
-        <div class="vol-row">
-          <span>메트로놈 음량</span>
+        <div class="vol-row" id="volRow">
+          <div class="vol-head">
+            <span>메트로놈 음량</span>
+            <b id="volNum">75</b>
+            <div class="vol-steps">
+              <button type="button" class="vol-step" id="volDown" data-vol="metro" data-dir="-1" aria-label="메트로놈 음량 10 줄이기" title="10 줄이기">−</button>
+              <button type="button" class="vol-step" id="volUp" data-vol="metro" data-dir="1" aria-label="메트로놈 음량 10 키우기" title="10 키우기">+</button>
+            </div>
+          </div>
           <input type="range" id="vol" min="0" max="200" step="1" aria-label="메트로놈 음량">
-          <b id="volNum">75</b>
         </div>
       </div>
 
@@ -5724,6 +5753,35 @@
     save('volume', state.volume);
     save('vol_metro', state.volume);
     if (S.loaded && S.currentId) updateSongRecord();
+  });
+
+  /* − / + volume buttons (mixer rows and settings share state.volume / state.songVol) */
+  function stepMetroVolume(delta){
+    state.volume = clamp(state.volume + delta, 0, 200);
+    metroVolEl.value = String(state.volume);
+    metroVolNumEl.textContent = String(state.volume);
+    volEl.value = String(state.volume);
+    volNum.textContent = String(state.volume);
+    applyMetroGain();
+    save('volume', state.volume);
+    save('vol_metro', state.volume);
+    if (S.loaded && S.currentId) updateSongRecord();
+  }
+  function stepSongVolume(delta){
+    state.songVol = clamp(state.songVol + delta, 0, 100);
+    songVolEl.value = String(state.songVol);
+    songVolNumEl.textContent = String(state.songVol);
+    applySongVolumes();
+    save('vol_song', state.songVol);
+    if (S.loaded && S.currentId) updateSongRecord();
+  }
+  document.querySelectorAll('.vol-step').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const dir = Number(btn.dataset.dir) || 0;
+      if (!dir) return;
+      if (btn.dataset.vol === 'song') stepSongVolume(dir * 10);
+      else stepMetroVolume(dir * 10);
+    });
   });
 
   setToggle.addEventListener('click', () => {
