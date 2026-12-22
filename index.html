@@ -312,9 +312,12 @@
 
   /* ---------- practice song library ---------- */
   .library{margin:0 0 12px; flex:none; min-width:0}
-  .lib-head{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px}
-  .lib-head h2{margin:0; font-size:12.5px; font-weight:700; letter-spacing:.04em; color:var(--dim)}
-  .lib-count{font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums}
+  .lib-head{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; min-width:0}
+  .lib-head h2{margin:0; font-size:12.5px; font-weight:700; letter-spacing:.04em; color:var(--dim); min-width:0; white-space:nowrap}
+  .lib-head-meta{display:flex; align-items:center; justify-content:flex-end; gap:6px; flex:none; min-width:0}
+  .lib-count{font-size:11px; color:var(--faint); font-variant-numeric:tabular-nums; white-space:nowrap}
+  .lib-cap{display:inline-flex; align-items:center; min-height:22px; padding:2px 8px; border-radius:99px; border:1px solid var(--line2); background:var(--panel2); color:var(--dim); font-size:10.5px; font-weight:700; white-space:nowrap; font-variant-numeric:tabular-nums}
+  .lib-cap.full{color:#F6C57C; border-color:rgba(242,180,85,.65); background:rgba(242,180,85,.13)}
   .lib-empty{margin:0; padding:12px; border:1px dashed var(--line2); border-radius:14px; font-size:11.5px; line-height:1.55; color:var(--faint); text-align:center}
   .lib-item{border:1px solid var(--line); background:var(--panel); border-radius:14px; padding:5px 6px; margin-bottom:6px; min-width:0}
   .lib-item.current{border-color:rgba(242,180,85,.58); background:rgba(242,180,85,.06)}
@@ -347,12 +350,56 @@
     display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 12px; margin:4px 8px 4px;
     border-radius:11px; border:1px solid var(--line2); background:var(--panel2); color:var(--dim); font-size:11.5px; font-weight:700; white-space:nowrap;
   }
+  .lib-acts{display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; padding:0 4px 2px; min-width:0}
+  .lib-acts .lib-handle{margin:2px 0}
+  .lib-clear{
+    display:inline-flex; align-items:center; justify-content:center; min-height:44px; padding:0 12px; margin:2px 0;
+    border-radius:11px; border:1px solid rgba(242,162,92,.45); background:rgba(242,162,92,.07); color:#F2A25C;
+    font-size:11.5px; font-weight:700; white-space:nowrap; transition:border-color .18s, color .18s, background .18s;
+  }
+  .lib-clear.confirm{color:#F09A8B; border-color:#7a4a44; background:rgba(240,154,139,.1)}
   .toast{
     position:fixed; left:50%; transform:translateX(-50%); bottom:calc(150px + env(safe-area-inset-bottom)); z-index:40;
     max-width:calc(100vw - 32px); padding:10px 14px; border-radius:12px; border:1px solid rgba(242,162,92,.6);
     background:#1a1512; color:#F6C57C; font-size:12px; line-height:1.45; box-shadow:0 6px 22px rgba(0,0,0,.45);
     pointer-events:none; text-align:center; word-break:keep-all;
   }
+
+  /* ---------- audio copy cap sheet (5 copies max, chosen by the user) ---------- */
+  body.cap-open{overflow:hidden}
+  .cap-modal{position:fixed; inset:0; z-index:60; display:flex; align-items:flex-end; justify-content:center; background:rgba(4,5,7,.72); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px)}
+  .cap-panel{
+    width:100%; max-width:520px; max-height:88vh; max-height:88dvh; overflow-y:auto; -webkit-overflow-scrolling:touch;
+    background:#121419; border:1px solid var(--line2); border-bottom:0; border-radius:20px 20px 0 0;
+    padding:18px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow:0 -12px 40px rgba(0,0,0,.55);
+  }
+  @media (min-width:720px){
+    .cap-modal{align-items:center; padding:24px}
+    .cap-panel{border-radius:20px; border-bottom:1px solid var(--line2); padding:20px 18px 18px; max-width:480px; max-height:82vh}
+  }
+  .cap-title{margin:0 0 6px; font-size:16px; font-weight:800; color:#F6C57C; letter-spacing:.01em; line-height:1.35}
+  .cap-desc{margin:0 0 10px; font-size:12.5px; line-height:1.55; color:var(--dim); word-break:keep-all}
+  .cap-new{margin:0 0 10px; padding:8px 10px; border-radius:11px; border:1px solid var(--line); background:var(--panel2); font-size:11.5px; line-height:1.45; color:var(--dim); overflow-wrap:anywhere}
+  .cap-new b{color:var(--ink); font-weight:700}
+  .cap-list{display:flex; flex-direction:column; gap:6px; margin:0 0 8px; min-width:0}
+  .cap-item{
+    width:100%; display:flex; align-items:center; gap:10px; min-height:56px; padding:8px 10px; text-align:left;
+    border-radius:13px; border:1px solid var(--line); background:var(--panel); color:var(--ink); min-width:0;
+    touch-action:manipulation;
+  }
+  .cap-item.sel{border-color:rgba(242,180,85,.7); background:rgba(242,180,85,.1)}
+  .cap-check{flex:none; width:24px; height:24px; border-radius:8px; border:1.5px solid var(--line2); background:var(--panel2); display:grid; place-items:center; font-size:14px; font-weight:800; color:transparent; line-height:1}
+  .cap-item.sel .cap-check{border-color:var(--amber); background:var(--amber); color:var(--accent-ink)}
+  .cap-item-main{flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px}
+  .cap-item-title{font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .cap-item-meta{font-size:11px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums}
+  .cap-hint{margin:0 0 10px; font-size:11.5px; line-height:1.45; color:#F2A25C; min-height:1.45em}
+  .cap-acts{display:flex; flex-direction:column-reverse; gap:8px}
+  @media (min-width:720px){ .cap-acts{flex-direction:row} .cap-acts .cap-btn{flex:1 1 0} }
+  .cap-btn{width:100%; min-height:48px; padding:0 14px; border-radius:13px; font-size:13.5px; font-weight:800; border:1px solid var(--line2); background:var(--panel2); color:var(--dim); white-space:nowrap; transition:transform .06s, opacity .15s}
+  .cap-btn.primary{background:var(--amber); border-color:var(--amber); color:var(--accent-ink)}
+  .cap-btn.primary:disabled{opacity:.38; background:var(--panel2); border-color:var(--line2); color:var(--faint)}
+  .cap-btn:active{transform:scale(.99)}
 
   /* ---------- mixer ---------- */
   .mixer{margin:0 0 12px; border:1px solid var(--line); background:var(--panel); border-radius:16px; padding:2px 12px; flex:none; min-width:0}
@@ -752,7 +799,10 @@
   <section class="library" id="library" aria-label="내 연습 곡 목록">
     <div class="lib-head">
       <h2>내 연습 곡 목록</h2>
-      <span class="lib-count" id="libCount"></span>
+      <span class="lib-head-meta">
+        <span class="lib-cap" id="libCap" data-libcap="0">사본 0/5개</span>
+        <span class="lib-count" id="libCount"></span>
+      </span>
     </div>
     <p class="lib-empty" id="libEmpty">곡을 올리면 여기에 기록이 쌓여요. 한 번 분석한 곡은 다시 분석하지 않고 곡명을 눌러 바로 불러와요.</p>
     <div id="libList"></div>
@@ -880,6 +930,19 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="cap-modal" id="capModal" hidden role="dialog" aria-modal="true" aria-labelledby="capTitle">
+  <div class="cap-panel">
+    <h3 class="cap-title" id="capTitle">음원 사본이 가득 찼어요 (5/5)</h3>
+    <p class="cap-desc" id="capDesc">새 곡 사본을 저장하려면 기존 곡 중 사본을 비울 곡을 골라 주세요. 사본을 비워도 분석 기록(BPM·싱크·볼륨)은 그대로 남아요.</p>
+    <p class="cap-new" id="capNew"></p>
+    <div class="cap-list" id="capList" role="group" aria-label="사본을 비울 곡 선택"></div>
+    <p class="cap-hint" id="capHint" aria-live="polite"></p>
+    <div class="cap-acts">
+      <button type="button" class="cap-btn" id="capCancel">이번엔 저장 안 함</button>
+      <button type="button" class="cap-btn primary" id="capConfirm" disabled>선택한 사본 비우고 저장</button>
+    </div>
+  </div>
+</div>
 <div class="screen-flash" id="screenFlash" aria-hidden="true"></div>
 
 <script>
@@ -4038,6 +4101,7 @@
   /* ---- songs kept in IndexedDB (falls back to memory silently) ---- */
   const IDB_NAME = 'tempo-metronome-songs';
   const IDB_VER = 1;
+  const MAX_AUDIO_BLOBS = 5;   /* 기기에 보관하는 음원 사본 최대 개수 (분석 기록 song_rec_*는 제한 없이 유지) */
   function idbOpen(){
     return new Promise((res, rej) => {
       try {
@@ -4117,7 +4181,9 @@
 
   /* ---- practice song library: one localStorage record + one IDB blob per song ---- */
   const LIB = { recs:{}, order:[], missingId:null, delPending:null, delTimer:0, relinkId:null, relinkError:'',
-    missingReason:'', missingMsg:'', blobState:{}, stateTimer:0, handlePendingId:'', handleError:'' };
+    missingReason:'', missingMsg:'', blobState:{}, stateTimer:0, handlePendingId:'', handleError:'',
+    blobCount:0, blobList:[], pendingSave:null, persistSkipId:null, capItems:[], capSel:new Set(), capBusy:false,
+    clearPendingId:'', clearTimer:0 };
 
   function getStored(k){
     try { const raw = localStorage.getItem(KEY + k); return raw == null ? null : JSON.parse(raw); }
@@ -4251,10 +4317,75 @@
         if (k === 'last' || String(k).indexOf('handle:') === 0) continue;
         const r = await idbGetKey(k);
         if (!r || !r.blob) continue;
-        out.push({ key: k, fileName: r.fileName || r.name || '', fileSize: (typeof r.fileSize === 'number') ? r.fileSize : r.size, savedAt: r.savedAt || r.at || 0, deviceId: r.deviceId || '' });
+        out.push({ key: k, fileName: r.fileName || r.name || '', fileSize: (typeof r.fileSize === 'number') ? r.fileSize : r.size, blobSize: (r.blob && typeof r.blob.size === 'number') ? r.blob.size : 0, savedAt: r.savedAt || r.at || 0, deviceId: r.deviceId || '' });
       }
     } catch(e){}
     return out;
+  }
+
+  /* ---- audio copy cap: at most MAX_AUDIO_BLOBS device copies, cleared only by the user ---- */
+  function fmtBlobMb(bytes){
+    const b = Number(bytes) || 0;
+    if (b <= 0) return '';
+    return (b >= 10485760 ? (b / 1048576).toFixed(1) : (b / 1048576).toFixed(2)) + ' MB';
+  }
+  function fmtBlobWhen(ts){
+    if (!ts) return '';
+    const d = new Date(ts), n = new Date();
+    const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return '오늘 ' + hm;
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hm;
+  }
+  function blobEntryForSong(list, id, fileName, fileSize){
+    const rec = (id && id !== 'last') ? LIB.recs[id] : null;
+    const wanted = [];
+    if (rec && rec.idbKey) wanted.push(rec.idbKey);
+    if (id && id !== 'last') wanted.push(id);
+    for (const k of wanted){
+      const hit = (list || []).find(e => e.key === k);
+      if (hit) return hit;
+    }
+    const nm = fileName || (rec && (rec.fileName || rec.title)) || '';
+    const sz = (typeof fileSize === 'number') ? fileSize : (rec && ((typeof rec.fileSize === 'number') ? rec.fileSize : rec.size));
+    if (nm){
+      const hit = (list || []).find(e => e.fileName === nm && (typeof sz !== 'number' || e.fileSize === sz));
+      if (hit) return hit;
+    }
+    return null;
+  }
+  function libRecForBlobEntry(entry){
+    if (!entry) return null;
+    for (const id of LIB.order){
+      const rec = LIB.recs[id];
+      if (rec && ((rec.idbKey || rec.id) === entry.key || rec.id === entry.key)) return rec;
+    }
+    const nm = entry.fileName || '';
+    const sz = entry.fileSize;
+    if (nm){
+      for (const id of LIB.order){
+        const rec = LIB.recs[id]; if (!rec) continue;
+        const rn = rec.fileName || rec.title || '';
+        const rs = (typeof rec.fileSize === 'number') ? rec.fileSize : rec.size;
+        if (rn === nm && (typeof sz !== 'number' || typeof rs !== 'number' || rs === sz)) return rec;
+      }
+    }
+    return null;
+  }
+  function paintLibCap(){
+    if (!libCapEl) return;
+    const n = Math.max(0, Number(LIB.blobCount) || 0);
+    const full = n >= MAX_AUDIO_BLOBS;
+    libCapEl.textContent = full ? ('사본 ' + n + '/' + MAX_AUDIO_BLOBS + '개 · 가득 참') : ('사본 ' + n + '/' + MAX_AUDIO_BLOBS + '개');
+    libCapEl.classList.toggle('full', full);
+    libCapEl.dataset.libcap = String(n);
+  }
+  async function refreshBlobCapacity(){
+    let list = [];
+    try { list = await idbSongSummaries(); } catch(e){ list = []; }
+    LIB.blobList = list;
+    LIB.blobCount = list.length;
+    paintLibCap();
+    return list;
   }
   async function readHandleFile(id){
     const h = await getStoredHandle(id);
@@ -4310,34 +4441,23 @@
   }
   async function refreshLibraryStorageStates(){
     const ids = LIB.order.slice();
-    if (!ids.length){ return; }
     let keys = null;
     try { keys = await idbKeys(); } catch(e){ keys = null; }
-    let songKeys = null;
-    const loadSongKeys = async () => {
-      if (songKeys) return songKeys;
-      songKeys = [];
-      if (keys){
-        for (const k of keys){
-          if (k === 'last' || String(k).indexOf('handle:') === 0) continue;
-          const r = await idbGetKey(k);
-          if (r && r.blob) songKeys.push({ key: k, fileName: r.fileName || r.name || '', fileSize: (typeof r.fileSize === 'number') ? r.fileSize : r.size });
-        }
-      }
-      return songKeys;
-    };
+    let all = null;
+    if (keys){
+      all = await idbSongSummaries();
+      LIB.blobList = all;
+      LIB.blobCount = all.length;
+      paintLibCap();
+    }
+    if (!ids.length){ return; }
     let changed = false;
     for (const id of ids){
       const rec = LIB.recs[id]; if (!rec) continue;
       let st = 'missing';
-      if (keys){
-        if (keys.indexOf(rec.idbKey || id) >= 0 || keys.indexOf(id) >= 0) st = 'saved';
-        else {
-          const nm = rec.fileName || rec.title || '';
-          const sz = (typeof rec.fileSize === 'number') ? rec.fileSize : rec.size;
-          const all = await loadSongKeys();
-          if (all.some(m => m.fileName === nm && ((typeof sz !== 'number') || m.fileSize === sz))) st = 'saved';
-        }
+      if (all){
+        const hit = blobEntryForSong(all, id, rec.fileName || rec.title || '', (typeof rec.fileSize === 'number') ? rec.fileSize : rec.size);
+        if (hit) st = 'saved';
       }
       if (LIB.blobState[id] !== st){ LIB.blobState[id] = st; changed = true; }
     }
@@ -4455,11 +4575,9 @@
     renderLibrary();
   }
 
-  async function persistLastSong(file, id){
-    const key = id || S.currentId || 'last';
-    const now = Date.now();
-    const rec = {
-      id: (key === 'last') ? (S.currentId || '') : key,
+  function buildSongBlobRecord(file, songId, now){
+    return {
+      id: songId || '',
       blob: file,
       name: S.name, size: S.size, type: S.type,
       fileName: S.name, fileSize: S.size, fileType: S.type,
@@ -4471,30 +4589,69 @@
       bpm: S.bpm, anchor: S.anchor,
       at: now
     };
-    let keyOk = false, lastOk = false, err = null;
+  }
+  async function writeSongBlob(file, songId, targetKey){
+    const key = targetKey || songId || S.currentId || 'last';
+    const now = Date.now();
+    const rec = buildSongBlobRecord(file, songId || ((key === 'last') ? (S.currentId || '') : key), now);
+    const forCurrent = (!songId || songId === S.currentId);
+    let keyOk = false, err = null;
     try { await idbPutKey(key, rec); keyOk = true; }
     catch(e){ err = e; }
     if (keyOk){
-      try { await idbPutLast(rec); lastOk = true; }
+      try { await idbPutLast(rec); }
       catch(e){ if (!err) err = e; }
     }
     if (keyOk){
-      S.hasIdbBlob = true;
-      S.idbKey = key;
-      S.savedAt = now;
+      if (forCurrent){
+        S.hasIdbBlob = true;
+        S.idbKey = key;
+        S.savedAt = now;
+      }
       const le = getStored('idb_last_error');
-      if (le && le.msg && !le.resolvedAt && (le.songId === key || le.name === S.name)) save('idb_last_error', Object.assign({}, le, { resolvedAt: now }));
-      if (S.currentId) updateSongRecord();
+      if (le && le.msg && !le.resolvedAt && (le.songId === key || le.songId === songId || le.name === S.name)) save('idb_last_error', Object.assign({}, le, { resolvedAt: now }));
+      if (forCurrent && S.currentId) updateSongRecord();
       scheduleLibraryStateRefresh();
       return true;
     }
     /* storage failed: keep a short diagnostic record and tell the user instead of failing silently */
     const msg = describeIdbError(err);
-    S.hasIdbBlob = false;
-    save('idb_last_error', { at: now, songId: key, name: S.name, size: S.size, code: (err && (err.name || String(err.code || ''))) || 'error', msg });
-    updateSongRecord();
+    if (forCurrent) S.hasIdbBlob = false;
+    save('idb_last_error', { at: now, songId: songId || key, name: S.name, size: S.size, code: (err && (err.name || String(err.code || ''))) || 'error', msg });
+    if (forCurrent) updateSongRecord();
     showToast('음원 사본을 기기에 저장하지 못했어요 · ' + msg + ' (' + (S.name || '곡') + ' · ' + Math.round((S.size || 0) / 1024) + 'KB)');
     return false;
+  }
+
+  async function persistLastSong(file, id){
+    const key = id || S.currentId || 'last';
+    /* a cap sheet for this song is already open (analysis called persist again): keep it, never save twice */
+    if (LIB.pendingSave){
+      if (LIB.pendingSave.id === key && file) LIB.pendingSave.file = file;
+      return false;
+    }
+    let list = [];
+    try { list = await idbSongSummaries(); } catch(e){ list = []; }
+    LIB.blobList = list; LIB.blobCount = list.length; paintLibCap();
+    const existing = blobEntryForSong(list, key, S.name, S.size);
+    /* same song (same ID / same file): refresh its copy in place — the count does not grow, so no sheet */
+    if (existing){
+      return await writeSongBlob(file, key, existing.key);
+    }
+    /* user already chose '이번엔 저장 안 함' for this song in this session: keep it in memory only */
+    if (LIB.persistSkipId === key) return false;
+    if (list.length >= MAX_AUDIO_BLOBS){
+      /* full: never delete a copy automatically — hold the song in this session and let the user pick what to clear */
+      LIB.pendingSave = { id: key, key, file, name: S.name, size: S.size, type: S.type || '' };
+      if (S.currentId === key){
+        S.hasIdbBlob = false; S.idbKey = ''; S.savedAt = 0;
+        if (S.loaded) updateSongRecord();
+      }
+      idbDelLast().catch(() => {});
+      openCapModal(list);
+      return false;
+    }
+    return await writeSongBlob(file, key, key);
   }
 
   function cleanupSongMedia(){
@@ -4562,6 +4719,7 @@
     cleanupSongMedia();
     const token = ++S.srcToken;
     const id = songHash(file.name || '곡', file.size || 0);
+    LIB.persistSkipId = null;   /* a fresh upload / relink asks again if the copy storage is full */
     const existing = LIB.recs[id] || null;
     const { el, url } = attachMedia({ name: file.name, type: file.type }, file);
     S.el = el; S.url = url;
@@ -4915,12 +5073,193 @@
     if (!rec) return;
     removeLibraryRecord(id);
     try { await idbDelKey(id); } catch(e){}
+    try { await idbDelKey(rec.idbKey || id); } catch(e){}
     try { await idbDelHandle(id); } catch(e){}
+    try {
+      const last = await idbGetLast();
+      if (last && (last.id === id || last.id === rec.idbKey)) await idbDelLast();
+    } catch(e){}
     if (S.loaded && S.currentId === id) removeSong();
     RUNTIME_HANDLES.delete(id);
     if (LIB.missingId === id){ LIB.missingId = null; LIB.missingReason = ''; LIB.missingMsg = ''; }
     if (LIB.delPending === id){ LIB.delPending = null; clearTimeout(LIB.delTimer); }
+    if (LIB.clearPendingId === id){ LIB.clearPendingId = ''; clearTimeout(LIB.clearTimer); }
+    await refreshBlobCapacity();
     renderLibrary();
+  }
+
+  /* ---- clear only the device audio copy (analysis record, BPM, sync, volume stay) ---- */
+  async function clearBlobEntries(entries){
+    const keys = [];
+    const recIds = new Set();
+    for (const e of (entries || [])){
+      if (e && e.key) keys.push(e.key);
+      if (e && e.recId) recIds.add(e.recId);
+    }
+    let touchedCurrent = false;
+    for (const id of LIB.order.slice()){
+      const rec = LIB.recs[id]; if (!rec) continue;
+      const mine = recIds.has(id) || keys.indexOf(id) >= 0 || (rec.idbKey && keys.indexOf(rec.idbKey) >= 0);
+      if (!mine) continue;
+      rec.idbKey = '';
+      rec.hasIdbBlob = false;
+      rec.savedAt = 0;
+      LIB.blobState[id] = 'missing';
+      if (S.loaded && S.currentId === id){
+        S.hasIdbBlob = false; S.idbKey = ''; S.savedAt = 0; touchedCurrent = true;
+      }
+      saveLibraryRecord(rec);
+    }
+    for (const k of keys){ try { await idbDelKey(k); } catch(e){} }
+    /* a 'last' pointer holding a cleared song would bring its copy back on reload */
+    try {
+      const last = await idbGetLast();
+      if (last && ((last.id && (recIds.has(last.id) || keys.indexOf(last.id) >= 0)))) await idbDelLast();
+    } catch(e){}
+    if (touchedCurrent) updateSongRecord();
+    return keys.length;
+  }
+  async function clearLibrarySongCopy(id){
+    const rec = LIB.recs[id]; if (!rec) return;
+    let list = [];
+    try { list = await idbSongSummaries(); } catch(e){ list = []; }
+    const entry = blobEntryForSong(list, id, rec.fileName || rec.title || '', (typeof rec.fileSize === 'number') ? rec.fileSize : rec.size);
+    if (entry) await clearBlobEntries([{ key: entry.key, recId: id }]);
+    await refreshBlobCapacity();
+    if (LIB.recs[id]) LIB.blobState[id] = 'missing';
+    renderLibrary();
+    showToast('음원 사본을 비웠어요 · 분석 기록(BPM·싱크·볼륨)은 그대로예요 · 사본 ' + LIB.blobCount + '/' + MAX_AUDIO_BLOBS + '개', 4800);
+  }
+
+  /* ---- cap sheet: shown only when a new copy would make MAX_AUDIO_BLOBS + 1 ---- */
+  function capNeedCount(){
+    return Math.max(1, (LIB.capItems || []).length - MAX_AUDIO_BLOBS + 1);
+  }
+  function openCapModal(list){
+    if (!capModalEl) return;
+    const items = [];
+    for (const entry of (list || [])){
+      const rec = libRecForBlobEntry(entry);
+      items.push({
+        key: entry.key,
+        recId: rec ? rec.id : '',
+        title: (rec && (rec.title || rec.fileName)) || entry.fileName || '곡',
+        lastUsed: Math.max(Number(rec && rec.lastUsedAt) || 0, Number(entry.savedAt) || 0),
+        savedAt: Number(entry.savedAt) || 0,
+        blobSize: Number(entry.blobSize || entry.fileSize) || 0
+      });
+    }
+    items.sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
+    LIB.capItems = items;
+    LIB.capSel = new Set();
+    LIB.capBusy = false;
+    renderCapModal();
+    capModalEl.hidden = false;
+    document.body.classList.add('cap-open');
+    try { capCancelEl.focus({ preventScroll: true }); } catch(e){}
+  }
+  function renderCapModal(){
+    if (!capModalEl) return;
+    const items = LIB.capItems || [];
+    const count = items.length;
+    const need = capNeedCount();
+    const pend = LIB.pendingSave;
+    capTitleEl.textContent = '음원 사본이 가득 찼어요 (' + count + '/' + MAX_AUDIO_BLOBS + ')';
+    capNewEl.innerHTML = '';
+    const lab = document.createElement('span');
+    lab.textContent = '저장할 곡: ';
+    const bn = document.createElement('b');
+    bn.textContent = (pend && pend.name) || '곡';
+    capNewEl.appendChild(lab); capNewEl.appendChild(bn);
+    const szText = pend ? fmtBlobMb(pend.size) : '';
+    if (szText){ const sz = document.createElement('span'); sz.textContent = ' · ' + szText; capNewEl.appendChild(sz); }
+    capListEl.innerHTML = '';
+    items.forEach(it => {
+      const sel = LIB.capSel.has(it.key);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cap-item' + (sel ? ' sel' : '');
+      btn.dataset.capkey = it.key;
+      btn.setAttribute('role', 'checkbox');
+      btn.setAttribute('aria-checked', sel ? 'true' : 'false');
+      btn.setAttribute('aria-label', it.title + ' 사본 비우기 선택');
+      const check = document.createElement('span');
+      check.className = 'cap-check'; check.textContent = '✓'; check.setAttribute('aria-hidden', 'true');
+      const main = document.createElement('span');
+      main.className = 'cap-item-main';
+      const t = document.createElement('span'); t.className = 'cap-item-title'; t.textContent = it.title;
+      const meta = document.createElement('span'); meta.className = 'cap-item-meta';
+      const bits = [];
+      const when = fmtBlobWhen(it.lastUsed || it.savedAt);
+      if (when) bits.push('최근 ' + when);
+      const mb = fmtBlobMb(it.blobSize);
+      if (mb) bits.push(mb);
+      bits.push('사본');
+      meta.textContent = bits.join(' · ');
+      main.appendChild(t); main.appendChild(meta);
+      btn.appendChild(check); btn.appendChild(main);
+      capListEl.appendChild(btn);
+    });
+    if (count > MAX_AUDIO_BLOBS){
+      capHintEl.textContent = '사본이 ' + count + '/' + MAX_AUDIO_BLOBS + '개라 ' + need + '개 이상 골라야 새 곡을 저장할 수 있어요 (' + LIB.capSel.size + '/' + need + ' 선택)';
+    } else if (LIB.capSel.size < need){
+      capHintEl.textContent = '비울 곡을 ' + need + '개 이상 골라 주세요 (' + LIB.capSel.size + '/' + need + ' 선택)';
+    } else {
+      capHintEl.textContent = LIB.capSel.size + '개를 비우고 새 곡 사본을 저장해요 (' + LIB.capSel.size + '/' + need + ' 선택)';
+    }
+    capConfirmEl.disabled = LIB.capBusy || LIB.capSel.size < need;
+    capCancelEl.disabled = LIB.capBusy;
+  }
+  function closeCapModal(){
+    if (!capModalEl) return;
+    capModalEl.hidden = true;
+    document.body.classList.remove('cap-open');
+  }
+  function toggleCapItem(key){
+    if (!key || LIB.capBusy) return;
+    if (LIB.capSel.has(key)) LIB.capSel.delete(key); else LIB.capSel.add(key);
+    renderCapModal();
+  }
+  async function confirmCapSave(){
+    const pend = LIB.pendingSave;
+    if (!pend || LIB.capBusy) return;
+    const items = LIB.capItems || [];
+    const need = capNeedCount();
+    if (LIB.capSel.size < need) return;
+    LIB.capBusy = true;
+    renderCapModal();
+    try {
+      const picked = items.filter(it => LIB.capSel.has(it.key)).map(it => ({ key: it.key, recId: it.recId }));
+      await clearBlobEntries(picked);
+      LIB.pendingSave = null;
+      LIB.capBusy = false;
+      const ok = await writeSongBlob(pend.file, pend.id, pend.key);
+      closeCapModal();
+      await refreshBlobCapacity();
+      if (ok) showToast('선택한 사본을 비우고 새 곡 사본을 저장했어요 · 사본 ' + LIB.blobCount + '/' + MAX_AUDIO_BLOBS + '개', 5000);
+    } catch(e){
+      LIB.capBusy = false;
+      closeCapModal();
+      showToast('사본을 저장하지 못했어요 · ' + describeIdbError(e));
+    }
+  }
+  function cancelCapSave(){
+    if (LIB.capBusy) return;
+    const pend = LIB.pendingSave;
+    LIB.pendingSave = null;
+    if (pend){
+      LIB.persistSkipId = pend.id;
+      LIB.blobState[pend.id] = 'missing';
+      if (S.loaded && S.currentId === pend.id && LIB.recs[pend.id]){
+        S.hasIdbBlob = false; S.idbKey = ''; S.savedAt = 0;
+        updateSongRecord();
+      } else {
+        renderLibrary();
+      }
+      scheduleLibraryStateRefresh();
+      showToast('음원 사본은 저장하지 않았어요 · 이번 세션에서만 재생돼요. 다음에 파일을 다시 연결하면 돼요', 5200);
+    }
+    closeCapModal();
   }
 
   function relTime(ts){
@@ -4933,6 +5272,7 @@
 
   function renderLibrary(){
     if (!libListEl) return;
+    paintLibCap();
     libCountEl.textContent = LIB.order.length ? LIB.order.length + '곡' : '';
     libEmptyEl.hidden = LIB.order.length > 0;
     libListEl.innerHTML = '';
@@ -4990,14 +5330,26 @@
       del.textContent = LIB.delPending === id ? '정말 삭제' : '삭제';
       row.appendChild(open); row.appendChild(del);
       item.appendChild(row);
+      const acts = document.createElement('div');
+      acts.className = 'lib-acts';
       if (typeof window.showOpenFilePicker === 'function' && bst !== 'missing' && LIB.missingId !== id){
         const hb = document.createElement('button');
         hb.type = 'button';
         hb.className = 'lib-handle';
         hb.dataset.libhandle = id;
         hb.textContent = rec.hasFileHandle ? '기억한 파일 위치 바꾸기' : '원본 파일 위치 기억하기';
-        item.appendChild(hb);
+        acts.appendChild(hb);
       }
+      if (bst === 'saved'){
+        const cb = document.createElement('button');
+        cb.type = 'button';
+        cb.className = 'lib-clear' + (LIB.clearPendingId === id ? ' confirm' : '');
+        cb.dataset.libclear = id;
+        cb.setAttribute('aria-label', (rec.title || rec.fileName || '곡') + ' 음원 사본만 비우기');
+        cb.textContent = LIB.clearPendingId === id ? '정말 비울까요?' : '사본 비우기';
+        acts.appendChild(cb);
+      }
+      if (acts.children.length) item.appendChild(acts);
       if (LIB.missingId === id){
         const msg = document.createElement('p');
         msg.className = 'lib-msg';
@@ -5644,6 +5996,15 @@
   const libListEl = document.getElementById('libList');
   const toastEl = document.getElementById('toast');
   const libCountEl = document.getElementById('libCount');
+  const libCapEl = document.getElementById('libCap');
+  const capModalEl = document.getElementById('capModal');
+  const capTitleEl = document.getElementById('capTitle');
+  const capDescEl = document.getElementById('capDesc');
+  const capNewEl = document.getElementById('capNew');
+  const capListEl = document.getElementById('capList');
+  const capHintEl = document.getElementById('capHint');
+  const capCancelEl = document.getElementById('capCancel');
+  const capConfirmEl = document.getElementById('capConfirm');
   const libEmptyEl = document.getElementById('libEmpty');
   const relinkFileEl = document.getElementById('relinkFile');
   const songCountinEl = document.getElementById('songCountin');
@@ -6128,6 +6489,21 @@
   });
 
   libListEl.addEventListener('click', e => {
+    const clr = e.target.closest('button[data-libclear]');
+    if (clr){
+      const id = clr.dataset.libclear;
+      if (LIB.clearPendingId === id){
+        clearTimeout(LIB.clearTimer);
+        LIB.clearPendingId = '';
+        clearLibrarySongCopy(id);
+      } else {
+        clearTimeout(LIB.clearTimer);
+        LIB.clearPendingId = id;
+        LIB.clearTimer = setTimeout(() => { if (LIB.clearPendingId === id){ LIB.clearPendingId = ''; renderLibrary(); } }, 4000);
+        renderLibrary();
+      }
+      return;
+    }
     const del = e.target.closest('button[data-libdel]');
     if (del){
       const id = del.dataset.libdel;
@@ -6158,6 +6534,17 @@
     relinkFileEl.value = '';
     if (!f) return;
     acceptRelinkFile(f);
+  });
+
+  capListEl.addEventListener('click', e => {
+    const it = e.target.closest('button[data-capkey]');
+    if (it) toggleCapItem(it.dataset.capkey);
+  });
+  capConfirmEl.addEventListener('click', () => { confirmCapSave(); });
+  capCancelEl.addEventListener('click', () => { cancelCapSave(); });
+  capModalEl.addEventListener('click', e => { if (e.target === capModalEl) cancelCapSave(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && capModalEl && !capModalEl.hidden) cancelCapSave();
   });
 
   /* ============================================================
@@ -6306,6 +6693,12 @@
       display: screenFlashEl ? getComputedStyle(screenFlashEl).display : ''
     }; },
     idbMeta(){ return idbSongSummaries(); },
+    cap(){ return {
+      count: LIB.blobCount, max: MAX_AUDIO_BLOBS, modalOpen: !!(capModalEl && !capModalEl.hidden),
+      pending: LIB.pendingSave ? { id: LIB.pendingSave.id, name: LIB.pendingSave.name, size: LIB.pendingSave.size } : null,
+      items: (LIB.capItems || []).map(it => Object.assign({}, it)),
+      selected: [...LIB.capSel], need: capNeedCount(), busy: LIB.capBusy, skip: LIB.persistSkipId || ''
+    }; },
     _setHandle(id, h){ RUNTIME_HANDLES.set(id, h); },
     _clearHandles(){ RUNTIME_HANDLES.clear(); },
     library(){ return {
