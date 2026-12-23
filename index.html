@@ -1650,7 +1650,7 @@
     raf:0, timer:0, scrubbing:false, clockMode:'', shown:null,
     record:false, beatLog:[], srcToken:0,
     sections:[], secSeq:0, nextBeat:null, activeSec:0, ledBeats:0, countSec:0, reanalyzing:false, secEditOpen:false, rate:1,
-    countT0:0, countFirstT:0, countFb:0, countPre:0, countAudioAt:0, countAudioStarted:false, countAudioFixed:false, countLastFix:-1, countFromTime:0, countRate:1, audioLatency:0.06, countNoPre:false,
+    countT0:0, countFirstT:0, countFb:0, countPre:0, countAudioAt:0, countAudioStarted:false, countAudioFixed:false, countLastFix:-1, countFromTime:0, countRate:1, audioLatency:0.06, countNoPre:false, countLead:false,
     countLog:[], paintLog:[],
     syncLeadMs:0, countStartDelayMs:0, countFade:null, fadeRaf:0, fadeLog:[], lastAnalysis:null,
     syncSecIdx:1, secSyncMsg:null, lastSecSync:null, previewLog:[], ssDragging:false,
@@ -1972,11 +1972,23 @@
 
   /* ---- 시작 싱크(start offset) quick controls & count-in → song lead ---- */
   function startSyncMs(){ return Math.round((Number(S.anchor) || 0) * 1000); }
+  /* 입력 안전 범위: 0 ~ max(±2000ms, 1단계 한 마디 길이). 곡이 픽업(못갖춘마디)으로
+     시작해 첫 다운비트(anchor)가 2초를 넘어가도 그 안에서 미세 조정할 수 있어요 */
+  function startSyncLimitMs(){
+    const sec = (S.loaded && S.sections && S.sections[0]) ? S.sections[0] : null;
+    if (!sec) return START_SYNC_LIMIT_MS;
+    const barMs = (Number(sec.meter) || beats()) * 60000 / (Number(sec.bpm) || 120);
+    return Math.max(START_SYNC_LIMIT_MS, Math.ceil(barMs - 1e-6));
+  }
   function refreshStartSyncUI(force){
     if (!startSyncValEl) return;
     const ms = startSyncMs();
     startSyncValEl.textContent = ms + ' ms';
-    if (startSyncInputEl && (force || document.activeElement !== startSyncInputEl)) startSyncInputEl.value = String(ms);
+    if (startSyncInputEl){
+      const lim = String(startSyncLimitMs());
+      if (startSyncInputEl.max !== lim) startSyncInputEl.max = lim;
+      if (force || document.activeElement !== startSyncInputEl) startSyncInputEl.value = String(ms);
+    }
     if (leadValEl){
       const lv = Math.round(Number(S.syncLeadMs) || 0);
       leadValEl.textContent = (lv > 0 ? '+' : '') + lv + ' ms';
@@ -1993,7 +2005,8 @@
     if (!S.loaded || !S.sections || !S.sections.length) return false;
     let ms = Number(v);
     if (!isFinite(ms)) return false;
-    ms = clamp(Math.round(ms), -START_SYNC_LIMIT_MS, START_SYNC_LIMIT_MS);
+    const lim = startSyncLimitMs();
+    ms = clamp(Math.round(ms), -lim, lim);
     if (ms < 0) ms = 0;   // 1박은 곡 시작(0초)보다 앞설 수 없어요
     if (S.counting) cancelCountIn();
     S.anchor = Math.round(ms) / 1000;
@@ -2690,6 +2703,10 @@
     S.countFb = fbSec;
     S.countPre = pre;
     S.countNoPre = (idx > 0) || (fbSec < 0.03);
+    /* the song's own grid has beats before its first downbeat (a pickup / lead-in
+       phrase): those beats fall inside the count-in, so the pre-roll is music, not
+       silence — the fade-in must not hold it at volume 0 until the downbeat */
+    S.countLead = (idx === 0) && (Math.ceil((0.02 - fbSec) / spbSong - 1e-9) < 0);
     S.countAudioAt = S.countNoPre ? 0 : ((pre >= 0) ? t0 : (T_first - fbSec / rate));
     S.countAudioStarted = false;
     S.countAudioFixed = false;
@@ -2747,8 +2764,10 @@
     if (target > 0.01 && Math.abs((Number(el.currentTime) || 0) - target) > 0.03){
       try { el.currentTime = target; } catch(e){}
     }
-    // smooth entry: silent through the pre-roll, fade in over COUNT_FADE ending on the first downbeat
-    beginSongFade(now, S.countFirstT || (now + COUNT_FADE));
+    // smooth entry: silent through the pre-roll, fade in over COUNT_FADE ending on the first downbeat.
+    // When the pre-roll holds the song's own pickup beats (S.countLead), fade in right at the
+    // start of playback instead so the pickup phrase is heard under the count-in.
+    beginSongFade(now, S.countLead ? (now + COUNT_FADE) : (S.countFirstT || (now + COUNT_FADE)));
     try {
       const p = el.play();
       if (p && p.then) p.then(() => { S.countPlayAt = songClock(); }, () => {});
@@ -3619,7 +3638,9 @@
     WEAK_RATIO: 0.85,    // move the section's bar-1 only when its current beat is this
                          // much weaker than the strongest residue
     MIN_BEATS: 16,       // section needs at least this many beats
-    HW: 0.06             // half-window (s) of onset support around a grid beat
+    HW: 0.06,            // half-window (s) of onset support around a grid beat
+    FIRST_GAIN: 1.30,    // 1단계(곡 시작) 픽업 이동: 저역 강박 잔여가 평균의 이 배 이상
+    FIRST_MARGIN: 1.30   // ... 그리고 2위 잔여의 이 배 이상으로 뚜렷할 때만
   };
 
   function tempoScoreTable(env, dur, minSeg){
@@ -4335,29 +4356,35 @@
     return Math.max(0, 1 - d);
   }
 
-  /* ---- downbeat (mod-meter) alignment for sections after the first -----------
+  /* ---- downbeat (mod-meter) alignment — 1단계 포함 모든 구간 ----------------
      Bar beat 1 (the strong "딩") is set from the low-band (kick) accent of the
-     section's beats folded by the grid beat index mod meter. When the strongest
-     residue is not the residue the section currently starts on (a section boundary
-     that landed 1–3 beats off the real downbeat), the section's grid origin is
-     moved forward (phase += shift·T) so that its first beat — and every bar's
-     beat 1 — falls on the strongest low-band residue. A tie or a flat accent
-     pattern leaves the section alone. */
-  function alignSectionDownbeats(env, secs, grids, buf){
+     section's beats folded by the grid beat index mod meter. For a section after
+     the first, a boundary that landed 1–3 beats off the real downbeat moves the
+     section's grid origin forward (phase += shift·T). The first section gets the
+     same test on its own origin (the anchor): when the song opens with a lead-in
+     pickup (a solo phrase before the band comes in) and the low-band downbeat
+     comes 1–3 beats later, the returned anchor moves forward by shift·T so that
+     bar 1 beat 1 rings on the strongest residue. A tie or a flat accent pattern
+     leaves the section alone. Returns { list, anchor } — anchor is the (possibly
+     moved) first-section downbeat. */
+  function alignSectionDownbeats(env, secs, grids, buf, anchor){
     const out = [];
-    if (!env) return out;
+    let anchorOut = anchor;
+    if (!env) return { list: out, anchor: anchorOut };
     const sr = buf ? (buf.sampleRate || 44100) : 0;
     const ch0 = (buf && buf.numberOfChannels >= 1) ? buf.getChannelData(0) : null;
     const ch1 = (buf && buf.numberOfChannels > 1) ? buf.getChannelData(1) : null;
     const dur = env.frames * env.hopSec;
-    for (let i = 1; i < secs.length; i++){
+    for (let i = 0; i < secs.length; i++){
       const sec = secs[i], g = grids[i];
       if (!sec || !g || !(g.T > 0) || !(sec.bpm > 0)) continue;
+      const isFirst = (i === 0);
+      if (isFirst && !(anchor > 0)) continue;
       const T = 60 / sec.bpm;
       const m = Math.max(1, Math.round(meterBeatsOf(sec)));
       if (m < 2) continue;
-      const o = sec.startSec + (Number(sec.phase) || 0);
-      const j0 = Math.max(0, Math.ceil((sec.startSec - 1e-6 - o) / T));
+      const o = isFirst ? anchor : (sec.startSec + (Number(sec.phase) || 0));
+      const j0 = isFirst ? 0 : Math.max(0, Math.ceil((sec.startSec - 1e-6 - o) / T));
       const jmax = Math.floor((sec.endSec - 0.05 - o) / T);
       const nB = jmax - j0 + 1;
       if (nB < TMD.MIN_BEATS) continue;
@@ -4413,14 +4440,24 @@
       // 3) move only when the section's current bar beat 1 is clearly a weak beat
       const cur = selected[b0], best = selected[st.r0];
       if (!(best > 0) || cur > TMD.WEAK_RATIO * best) continue;
+      /* the first section's origin is the song's own start (anchor): moving it moves
+         where the count-in ends, so a pickup shift asks for a clearer low-band
+         contrast than a later stage boundary (kick cue only — a melody's chroma
+         change is no evidence that the band's downbeat moved) */
+      if (isFirst && (cue !== 'kick' || !(st.gain >= TMD.FIRST_GAIN && st.margin >= TMD.FIRST_MARGIN))) continue;
       const shift = ((st.r0 - b0) % m + m) % m;
       const o2 = o + shift * T;
       if (!(o2 < sec.endSec - 0.25)) continue;
+      if (isFirst){
+        anchorOut = round3(o2);
+        out.push({ idx: 0, r0: st.r0, b0, shift, anchor: anchorOut, cue, gain: round2(st.gain), margin: round2(st.margin), cur: round2(cur / (best || 1)) });
+        continue;
+      }
       const ph = round3(o2 - sec.startSec);
       if (ph > 0) sec.phase = ph; else delete sec.phase;
       out.push({ idx: i, r0: st.r0, b0, shift, phase: ph, cue, gain: round2(st.gain), margin: round2(st.margin), cur: round2(cur / (best || 1)) });
     }
-    return out;
+    return { list: out, anchor: anchorOut };
   }
 
   function subSplitOk(s){
@@ -4459,15 +4496,17 @@
     const sec2 = { id: 'sec2', bpm: bpm2, meter: defMeter, startSec: t1, endSec: t2, bars: 1 };
     const sec3 = { id: 'sec3', bpm: bpm3, meter: defMeter, startSec: t2, endSec: round3(dur), bars: 1 };
     const secs = [sec1, sec2, sec3];
-    const dbAlign = alignSectionDownbeats(env, secs, [g1, g2, g3], buf);
-    sec1.bars = sectionBars(sec1, 0, anchor);
-    sec2.bars = sectionBars(sec2, 1, anchor);
-    sec3.bars = sectionBars(sec3, 2, anchor);
+    const dbAl = alignSectionDownbeats(env, secs, [g1, g2, g3], buf, anchor);
+    const dbAlign = dbAl.list;
+    const anchor1 = round3(dbAl.anchor);
+    sec1.bars = sectionBars(sec1, 0, anchor1);
+    sec2.bars = sectionBars(sec2, 1, anchor1);
+    sec3.bars = sectionBars(sec3, 2, anchor1);
     dbg.mode = 'split-3';
-    dbg.refined = { bpm1, bpm2, bpm3, tSnap: t1, tSnap2: t2, anchor, bars1: sec1.bars, bars2: sec2.bars, bars3: sec3.bars };
+    dbg.refined = { bpm1, bpm2, bpm3, tSnap: t1, tSnap2: t2, anchor: anchor1, bars1: sec1.bars, bars2: sec2.bars, bars3: sec3.bars };
     dbg.triple = { via: c.which, t1c, t2c, mut: round2(c.mut), gainRel: round3(c.gainRel) };
     if (dbAlign.length) dbg.downbeat = dbAlign;
-    return { bpm: bpm1, offset: anchor, sections: secs, debug: dbg };
+    return { bpm: bpm1, offset: anchor1, sections: secs, debug: dbg };
   }
 
   function tryTripleSplit(env, dur, sp, minSeg, defMeter, dbg, buf){
@@ -4523,10 +4562,13 @@
       let g = refineGrid(env, 0, dur, pick.bpm0, dur, 400);
       if (!g) g = { T: 60 / pick.bpm0, ph: 0, score: 0 };
       const bpm = round1(60 / g.T);
-      const anchor = round3(findFirstBeat(env, g));
+      const anchor0 = round3(findFirstBeat(env, g));
       const sec = { id: 'sec1', bpm, meter: defMeter, startSec: 0, endSec: round3(dur), bars: 1 };
+      const dbAl = alignSectionDownbeats(env, [sec], [g], buf, anchor0);
+      const anchor = round3(dbAl.anchor);
       sec.bars = sectionBars(sec, 0, anchor);
       dbg.refinedBpm = bpm; dbg.anchor = anchor;
+      if (dbAl.list.length) dbg.downbeat = dbAl.list;
       return { bpm, offset: anchor, sections: [sec], debug: dbg };
     }
     /* up to 3 stages: when the 2-stage split is a real tempo change, check whether
@@ -4566,22 +4608,27 @@
       let g = refineGrid(env, 0, dur, pick.bpm0, dur, 400);
       if (!g) g = { T: 60 / pick.bpm0, ph: 0, score: 0 };
       const bpm = round1(60 / g.T);
-      const a1 = round3(findFirstBeat(env, g));
+      const a0 = round3(findFirstBeat(env, g));
       const sec = { id: 'sec1', bpm, meter: defMeter, startSec: 0, endSec: round3(dur), bars: 1 };
+      const dbAl = alignSectionDownbeats(env, [sec], [g], buf, a0);
+      const a1 = round3(dbAl.anchor);
       sec.bars = sectionBars(sec, 0, a1);
       dbg.mode = 'single'; dbg.refinedBpm = bpm; dbg.anchor = a1; dbg.rejectedSplit = { bpm1, bpm2, tSnap };
+      if (dbAl.list.length) dbg.downbeat = dbAl.list;
       return { bpm, offset: a1, sections: [sec], debug: dbg };
     }
     const sec1 = { id: 'sec1', bpm: bpm1, meter: defMeter, startSec: 0, endSec: tSnap, bars: 1 };
     const sec2 = { id: 'sec2', bpm: bpm2, meter: defMeter, startSec: tSnap, endSec: round3(dur), bars: 1 };
-    const dbAlign = alignSectionDownbeats(env, [sec1, sec2], [g1, g2], buf);
-    sec1.bars = sectionBars(sec1, 0, anchor);
-    sec2.bars = sectionBars(sec2, 1, anchor);
+    const dbAl = alignSectionDownbeats(env, [sec1, sec2], [g1, g2], buf, anchor);
+    const dbAlign = dbAl.list;
+    const anchor1 = round3(dbAl.anchor);
+    sec1.bars = sectionBars(sec1, 0, anchor1);
+    sec2.bars = sectionBars(sec2, 1, anchor1);
     dbg.mode = force2 && !gainOk && !localOk ? 'split-forced' : 'split';
-    dbg.refined = { bpm1, bpm2, tSnap, anchor, bars1: sec1.bars };
+    dbg.refined = { bpm1, bpm2, tSnap, anchor: anchor1, bars1: sec1.bars };
     dbg.boundary = boundary;
     if (dbAlign.length) dbg.downbeat = dbAlign;
-    return { bpm: bpm1, offset: anchor, sections: [sec1, sec2], debug: dbg };
+    return { bpm: bpm1, offset: anchor1, sections: [sec1, sec2], debug: dbg };
   }
 
   function analyzeAudioBuffer(buf, opts){
@@ -7182,7 +7229,7 @@
       name: S.name, analyzing: S.analyzing, currentId: S.currentId,
       counting: S.counting, countBeat: S.countBeat, countBeats: S.countBeats, countEnd: S.countEnd,
       countFb: S.countFb, countPre: S.countPre, countT0: S.countT0, countFirstT: S.countFirstT, countSecIdx: S.countSec, countRate: S.countRate,
-      countCallAt: S.countCallAt || 0, countDetectAt: S.countDetectAt || 0, countAudioAt: S.countAudioAt, countAudioStarted: S.countAudioStarted, countNoPre: !!S.countNoPre, audioLatency: S.audioLatency || 0,
+      countCallAt: S.countCallAt || 0, countDetectAt: S.countDetectAt || 0, countAudioAt: S.countAudioAt, countAudioStarted: S.countAudioStarted, countNoPre: !!S.countNoPre, countLead: !!S.countLead, audioLatency: S.audioLatency || 0,
       syncLeadMs: S.syncLeadMs || 0, countStartDelayMs: S.countStartDelayMs || 0,
       fadeActive: !!S.countFade, fadeCur: S.countFade ? S.countFade.cur : null, fadeTarget: S.countFade ? S.countFade.to : null,
       mediaStep: S.mStep || 0, schedK: S.schedK, paintedK: S.paintedK,
