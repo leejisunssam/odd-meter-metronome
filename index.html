@@ -3530,7 +3530,7 @@
      tempo on that side (local contrast). Automatic analysis therefore produces at
      most 2 stages. */
   const TMO = {
-    BPM_MIN: 60, BPM_MAX: 180, BPM_STEP: 0.1,
+    BPM_MIN: 60, BPM_MAX: 200, BPM_STEP: 0.1,
     MIN_SEC: 16.0, MIN_BARS: 8,
     DIFF_REL: 0.12,
     OCT_LO: 1.9, OCT_HI: 2.1, HALF_LO: 0.47, HALF_HI: 0.53,
@@ -3539,7 +3539,9 @@
        GAIN_REL), so it is accepted when each side's own tempo beats the other side's
        tempo on that side by these factors and the absolute gain is still positive */
     GAIN_LOCAL_PRE: 2.5, GAIN_LOCAL_SUF: 3.0, GAIN_LOCAL_ABS: 0.006,
-    TRIPLET_TIE: 0.80,   // 3:2 (triplet) rival within this share of the best fold score = a tie, prior decides
+    TRIPLET_TIE: 0.66,   // 3:2 (triplet) rival within this share of the best fold score = a tie, prior decides
+                         // (retuned after the fractional phase binning: the rival's share of the
+                         //  smoothMax-beats score is lower there — 111.8 vs 74.5 was 0.67)
     SCAN_STEP: 1.0,
     SNAP_WIN: 0.9
   };
@@ -3576,10 +3578,14 @@
         return mx;
       };
       // forward sweep: prefix score for [0, t_k], then whole-song score
+      // fractional (linear-interpolation) binning. A hard floor bin gives a tempo whose
+      // frames-per-cycle is not an integer of B (e.g. 60 BPM: 100 frames/cycle, B capped 96)
+      // a stroboscopic double hit in one phase bin — a fake concentration peak on any song
+      // that let 60 / 80 / 120 BPM win tempo scores regardless of the audio.
       let ph = 0, k = 0;
       for (let i = 0; i < frames; i++){
-        let bi = (ph * B) | 0; if (bi >= B) bi = B - 1;
-        H[bi] += onset[i];
+        const f = ph * B, b0 = Math.floor(f) % B, w = f - Math.floor(f);
+        H[b0] += onset[i] * (1 - w); H[(b0 + 1) % B] += onset[i] * w;
         ph += dph; if (ph >= 1) ph -= 1;
         while (k < nK && ckFrames[k] === i + 1){
           const t = (i + 1) * hopSec;
@@ -3602,8 +3608,8 @@
         ph = ((frames - 1) * dph) % 1;
         let kk = nK - 1;
         for (let i = frames - 1; i >= 0; i--){
-          let bi = (ph * B) | 0; if (bi >= B) bi = B - 1;
-          H[bi] += onset[i];
+          const f = ph * B, b0 = Math.floor(f) % B, w = f - Math.floor(f);
+          H[b0] += onset[i] * (1 - w); H[(b0 + 1) % B] += onset[i] * w;
           ph -= dph; if (ph < 0) ph += 1;
           while (kk >= 0 && ckFrames[kk] >= i){
             const cf = ckFrames[kk];
