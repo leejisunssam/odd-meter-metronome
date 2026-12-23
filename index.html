@@ -3276,6 +3276,66 @@
     } catch(e){ return null; }
   }
 
+  /* ---- up to 3-stage helpers ------------------------------------------------ */
+  function sliceOnsetEnv(env, a, b){
+    const hopSec = env.hopSec;
+    const i0 = Math.max(0, Math.floor(a / hopSec));
+    const i1 = Math.min(env.frames, Math.floor(b / hopSec));
+    return { onset: env.onset.slice(i0, i1), onsetLow: env.onsetLow.slice(i0, i1), frames: Math.max(0, i1 - i0), hopSec };
+  }
+  /* free-phase fold score of one segment [a,b] at one tempo — the same quantity
+     tempoScoreTable accumulates into its whole/prefix/suffix scores, evaluated on an
+     arbitrary time range (used to refine a change point between two fixed tempos). */
+  function foldScoreRange(env, a, b, bpm){
+    const onset = env.onset, frames = env.frames, hopSec = env.hopSec;
+    const i0 = Math.max(0, Math.floor(a / hopSec)), i1 = Math.min(frames, Math.floor(b / hopSec));
+    if (i1 - i0 < 40) return 0;
+    const T = 60 / bpm;
+    const B = Math.max(8, Math.min(96, Math.round(T / hopSec)));
+    const dph = hopSec / T;
+    const H = new Float64Array(B);
+    let ph = 0, sum = 0;
+    for (let i = i0; i < i1; i++){
+      const f = ph * B, b0 = Math.floor(f) % B, w = f - Math.floor(f);
+      H[b0] += onset[i] * (1 - w); H[(b0 + 1) % B] += onset[i] * w;
+      ph += dph; if (ph >= 1) ph -= 1;
+      sum += onset[i];
+    }
+    let mx = 0;
+    for (let r = 0; r < B; r++){
+      const v = 0.25 * H[(r + B - 1) % B] + 0.5 * H[r] + 0.25 * H[(r + 1) % B];
+      if (v > mx) mx = v;
+    }
+    const beats = Math.max(1e-9, (b - a) * bpm / 60);
+    const base = sum / Math.max(1, i1 - i0);
+    const c = mx / beats - base;
+    return c > 0 ? c : 0;
+  }
+  function meanOnsetIn(env, a, b){
+    const onset = env.onset, hopSec = env.hopSec;
+    const i0 = Math.max(0, Math.floor(a / hopSec)), i1 = Math.min(env.frames, Math.floor(b / hopSec));
+    if (i1 <= i0) return 0;
+    let s = 0;
+    for (let i = i0; i < i1; i++) s += onset[i];
+    return s / (i1 - i0);
+  }
+  /* mean onset amplitude at the beats of a fixed-phase grid inside [a,b] */
+  function gridBeatSupport(env, g, a, b, halfW){
+    const onset = env.onset, frames = env.frames, hopSec = env.hopSec;
+    const hw = halfW || 0.05;
+    const k0 = Math.ceil((a - g.ph) / g.T - 1e-9), k1 = Math.floor((b - g.ph) / g.T + 1e-9);
+    if (k1 < k0) return 0;
+    let s = 0, n = 0;
+    for (let k = k0; k <= k1; k++){
+      const t = g.ph + k * g.T;
+      const i0 = Math.max(0, Math.floor((t - hw) / hopSec)), i1 = Math.min(frames - 1, Math.ceil((t + hw) / hopSec));
+      let mx = 0;
+      for (let i = i0; i <= i1; i++) if (onset[i] > mx) mx = onset[i];
+      s += mx; n++;
+    }
+    return n ? s / n : 0;
+  }
+
   function windowBpmEstimate(onset, a, b, hopSec){
     const n = b - a;
     if (n < 150) return null;
@@ -3543,7 +3603,23 @@
                          // (retuned after the fractional phase binning: the rival's share of the
                          //  smoothMax-beats score is lower there — 111.8 vs 74.5 was 0.67)
     SCAN_STEP: 1.0,
-    SNAP_WIN: 0.9
+    SNAP_WIN: 0.9,
+    /* a 3rd stage splits one stage of a 2-stage split: each side of that sub-split must
+       prefer its own tempo by this factor (rejects a spurious sub-split, e.g. a quiet
+       breakdown inside the last stage whose own tempo barely wins over the neighbour) */
+    SUB_MUTUAL: 1.5
+  };
+  /* downbeat (mod-meter low-band accent) alignment for sections after the first:
+     bar beat 1 should be the strongest kick/low-band residue of the section's grid */
+  const TMD = {
+    KICK_GAIN: 1.15,     // low-band onset at grid beats: strongest residue / mean
+    KICK_MARGIN: 1.08,   // ... / runner-up residue — when this clear, kick decides alone
+    CH_GAIN: 1.10,       // harmonic-change (chroma) residue: strongest / mean
+    CH_MARGIN: 1.05,     // ... / runner-up
+    WEAK_RATIO: 0.85,    // move the section's bar-1 only when its current beat is this
+                         // much weaker than the strongest residue
+    MIN_BEATS: 16,       // section needs at least this many beats
+    HW: 0.06             // half-window (s) of onset support around a grid beat
   };
 
   function tempoScoreTable(env, dur, minSeg){
@@ -4140,7 +4216,297 @@
     };
   }
 
-  function detectTempoSections(env, dur, force2){
+  /* ---- change-point refinement for 3-stage analysis ---------------------------
+     Two boundaries exist once a 3rd stage is accepted:
+       · the original 2-stage boundary (middle tempo → last tempo): its tempo pair is
+         fixed by the global table, so the segment fold comb of [start,t] and [t,end]
+         is re-scanned at 0.5 s steps around the coarse split — the same objective
+         that chose the split, now at finer resolution.
+       · the boundary introduced by the sub-split (first → middle tempo): the local
+         fold curve is nearly flat there (the sub-split sits where the fold stops
+         improving), so the band-pass onset itself is used: the fixed-phase grids of
+         the two neighbouring stages are compared in 4 s windows (1 s steps) and the
+         first window after which the new stage's grid support wins in 5 consecutive
+         windows marks the switch. That point is snapped to a beat of the new grid. */
+  function refineBoundaryFold(env, dur, a, b, bA, bB, tC, win){
+    const W = (win === undefined) ? 16.0 : win;
+    const lo = Math.max(a + 4, tC - W), hi = Math.min(b - 4, tC + W);
+    if (!(hi > lo)) return round3(tC);
+    let bestT = tC, bestS = -1;
+    for (let t = lo; t <= hi + 1e-9; t += 0.5){
+      const fa = foldScoreRange(env, a, t, bA), fb = foldScoreRange(env, t, b, bB);
+      const nA = Math.max(1e-9, (t - a) * bA / 60), nB = Math.max(1e-9, (b - t) * bB / 60);
+      const s = (nA * fa + nB * fb) / (nA + nB);
+      if (s > bestS){ bestS = s; bestT = t; }
+    }
+    return round3(bestT);
+  }
+  function snapGridBeat(g, t, frac){
+    const n = Math.round((t - g.ph) / g.T);
+    const tg = g.ph + n * g.T;
+    return round3(Math.abs(tg - t) <= (frac === undefined ? 0.5 : frac) * g.T ? tg : t);
+  }
+  /* snap to the grid beat just after t (unless t sits just past a beat, then that one) */
+  function snapGridBeatUp(g, t){
+    const n = Math.ceil((t - g.ph) / g.T - 1e-9);
+    let tg = g.ph + n * g.T;
+    if (tg - t > 0.75 * g.T) tg -= g.T;
+    return round3(tg);
+  }
+  function refineBoundaryGrid(env, dur, gA, gB, tC, a, b){
+    const W = 4.0, step = 1.0, RUN = 5;
+    const lo = Math.max(a + 0.5, tC - 16), hi = Math.min(b - W - 0.05, tC + 16);
+    const flags = [];
+    for (let t = lo; t <= hi + 1e-9; t += step){
+      const m = meanOnsetIn(env, t, t + W);
+      let flag = false;
+      if (m > 0){
+        const sA = gridBeatSupport(env, gA, t, t + W, 0.05) / m;
+        const sB = gridBeatSupport(env, gB, t, t + W, 0.05) / m;
+        flag = sB >= sA;
+      }
+      flags.push(flag);
+    }
+    for (let i = 0; i + RUN <= flags.length; i++){
+      let all = true;
+      for (let j = 0; j < RUN; j++) if (!flags[i + j]){ all = false; break; }
+      if (all){
+        const tWin = lo + i * step;
+        // the switch lies in the 1 s step before that window → the new grid's first beat there
+        const tRaw = tWin - step / 2;
+        const n = Math.max(0, Math.ceil((tRaw - gB.ph) / gB.T - 1e-9));
+        const tb = gB.ph + n * gB.T;
+        if (tb > a + 0.2 && tb < b - 0.2) return round3(tb);
+        return round3(tRaw);
+      }
+    }
+    return null;
+  }
+
+  /* harmonic-change cue for the downbeat: chroma (12 pitch-class energies) just
+     before vs just after each beat boundary. Chords usually change at bar starts, so
+     the downbeat residue shows a much larger chroma distance than beat 2/3/4 — this
+     separates a true bar beat 1 from the other kick of an alternating kick pattern
+     (kick on 1 and 3 looks identical in the low band). Computed only when needed
+     (short Goertzel DFT on the down-sampled audio around the section's beats). */
+  const CH_FREQ = [], CH_PC = [];
+  for (let n = 52; n <= 79; n++){ CH_FREQ.push(440 * Math.pow(2, (n - 69) / 12)); CH_PC.push(((n % 12) + 12) % 12); }
+  function chromaVecAt(ch0, ch1, sr, t, halfWin){
+    const DS = 8, srD = sr / DS;
+    const c = Math.max(0, Math.floor(t * sr));
+    const half = Math.max(48, Math.round(halfWin * sr));
+    const i0 = Math.max(0, c - half), i1 = Math.min(ch0.length, c + half);
+    const n = Math.floor((i1 - i0) / DS);
+    if (n < 32) return null;
+    const x = new Float32Array(n);
+    for (let k = 0; k < n; k++){
+      let sm = 0;
+      const o = i0 + k * DS;
+      if (ch1){ for (let j = 0; j < DS; j++) sm += (ch0[o + j] + ch1[o + j]) * 0.5; }
+      else { for (let j = 0; j < DS; j++) sm += ch0[o + j]; }
+      // Hann window
+      x[k] = (sm / DS) * (0.5 - 0.5 * Math.cos(2 * Math.PI * k / (n - 1)));
+    }
+    const out = new Float32Array(12);
+    for (let fi = 0; fi < CH_FREQ.length; fi++){
+      const f = CH_FREQ[fi];
+      if (f > srD * 0.45) continue;
+      const coef = 2 * Math.cos(2 * Math.PI * f / srD);
+      let s1 = 0, s2 = 0;
+      for (let k = 0; k < n; k++){ const s0 = x[k] + coef * s1 - s2; s2 = s1; s1 = s0; }
+      const pwr = s1 * s1 + s2 * s2 - coef * s1 * s2;
+      out[CH_PC[fi]] += pwr > 0 ? pwr : 0;
+    }
+    let norm = 0;
+    for (let i = 0; i < 12; i++) norm += out[i] * out[i];
+    norm = Math.sqrt(norm);
+    if (!(norm > 0)) return null;
+    for (let i = 0; i < 12; i++) out[i] /= norm;
+    return out;
+  }
+  function chromaNoveltyAt(ch0, ch1, sr, t, T){
+    const hw = Math.min(0.25, Math.max(0.10, 0.30 * T));
+    const gap = 0.02;
+    const c1 = chromaVecAt(ch0, ch1, sr, t - (hw + gap) / 2, (hw - gap) / 2);
+    const c2 = chromaVecAt(ch0, ch1, sr, t + (hw + gap) / 2, (hw - gap) / 2);
+    if (!c1 || !c2) return 0;
+    let d = 0;
+    for (let i = 0; i < 12; i++) d += c1[i] * c2[i];
+    return Math.max(0, 1 - d);
+  }
+
+  /* ---- downbeat (mod-meter) alignment for sections after the first -----------
+     Bar beat 1 (the strong "딩") is set from the low-band (kick) accent of the
+     section's beats folded by the grid beat index mod meter. When the strongest
+     residue is not the residue the section currently starts on (a section boundary
+     that landed 1–3 beats off the real downbeat), the section's grid origin is
+     moved forward (phase += shift·T) so that its first beat — and every bar's
+     beat 1 — falls on the strongest low-band residue. A tie or a flat accent
+     pattern leaves the section alone. */
+  function alignSectionDownbeats(env, secs, grids, buf){
+    const out = [];
+    if (!env) return out;
+    const sr = buf ? (buf.sampleRate || 44100) : 0;
+    const ch0 = (buf && buf.numberOfChannels >= 1) ? buf.getChannelData(0) : null;
+    const ch1 = (buf && buf.numberOfChannels > 1) ? buf.getChannelData(1) : null;
+    const dur = env.frames * env.hopSec;
+    for (let i = 1; i < secs.length; i++){
+      const sec = secs[i], g = grids[i];
+      if (!sec || !g || !(g.T > 0) || !(sec.bpm > 0)) continue;
+      const T = 60 / sec.bpm;
+      const m = Math.max(1, Math.round(meterBeatsOf(sec)));
+      if (m < 2) continue;
+      const o = sec.startSec + (Number(sec.phase) || 0);
+      const j0 = Math.max(0, Math.ceil((sec.startSec - 1e-6 - o) / T));
+      const jmax = Math.floor((sec.endSec - 0.05 - o) / T);
+      const nB = jmax - j0 + 1;
+      if (nB < TMD.MIN_BEATS) continue;
+      const kFirst = Math.round((o + j0 * T - g.ph) / g.T);
+      const b0 = ((kFirst % m) + m) % m;
+      // 1) low-band onset (kick) accent per residue
+      const sums = new Float64Array(m), cnts = new Float64Array(m);
+      for (let j = j0; j <= jmax; j++){
+        const t = o + j * T;
+        const k = Math.round((t - g.ph) / g.T);
+        const r = ((k % m) + m) % m;
+        sums[r] += onsetSupport(env.onsetLow, env.frames, env.hopSec, t, TMD.HW);
+        cnts[r]++;
+      }
+      const avgs = new Float64Array(m);
+      let total = 0;
+      for (let r = 0; r < m; r++){ avgs[r] = cnts[r] ? sums[r] / cnts[r] : 0; total += avgs[r]; }
+      const mean = total / m;
+      if (!(mean > 0)) continue;
+      const stat = a => {
+        let best = 0, r0 = 0, second = 0, tot = 0;
+        for (let r = 0; r < m; r++){ tot += a[r]; if (a[r] > best){ best = a[r]; r0 = r; } }
+        for (let r = 0; r < m; r++) if (r !== r0 && a[r] > second) second = a[r];
+        const mn = tot / m;
+        return { r0, gain: mn > 0 ? best / mn : 0, margin: second > 0 ? best / second : 99 };
+      };
+      let st = stat(avgs);
+      let cue = 'kick';
+      let selected = avgs;
+      let kickMax = 0;
+      for (let r = 0; r < m; r++) if (avgs[r] > kickMax) kickMax = avgs[r];
+      // 2) when the kick pattern alone cannot name one beat (kick on 1 and 3 tie),
+      //    harmonic change (chroma) at the beat boundaries breaks the tie — but only
+      //    among the beats the kick already marks as strong (a residue the kick marks
+      //    weak is not a downbeat; a contradiction is ignored, not followed)
+      if (!(st.gain >= TMD.KICK_GAIN && st.margin >= TMD.KICK_MARGIN) && ch0){
+        const hs = new Float64Array(m), hc = new Float64Array(m);
+        for (let j = j0; j <= jmax; j++){
+          const t = o + j * T;
+          if (t < 0.4 || t > dur - 0.4) continue;
+          const k = Math.round((t - g.ph) / g.T);
+          const r = ((k % m) + m) % m;
+          hs[r] += chromaNoveltyAt(ch0, ch1, sr, t, T);
+          hc[r]++;
+        }
+        const ha = new Float64Array(m);
+        for (let r = 0; r < m; r++) ha[r] = hc[r] ? hs[r] / hc[r] : 0;
+        const hst = stat(ha);
+        if (hst.gain >= TMD.CH_GAIN && hst.margin >= TMD.CH_MARGIN
+            && kickMax > 0 && avgs[hst.r0] >= TMD.WEAK_RATIO * kickMax){ st = hst; cue = 'chroma'; selected = ha; }
+      }
+      if (st.r0 === b0) continue;
+      // 3) move only when the section's current bar beat 1 is clearly a weak beat
+      const cur = selected[b0], best = selected[st.r0];
+      if (!(best > 0) || cur > TMD.WEAK_RATIO * best) continue;
+      const shift = ((st.r0 - b0) % m + m) % m;
+      const o2 = o + shift * T;
+      if (!(o2 < sec.endSec - 0.25)) continue;
+      const ph = round3(o2 - sec.startSec);
+      if (ph > 0) sec.phase = ph; else delete sec.phase;
+      out.push({ idx: i, r0: st.r0, b0, shift, phase: ph, cue, gain: round2(st.gain), margin: round2(st.margin), cur: round2(cur / (best || 1)) });
+    }
+    return out;
+  }
+
+  function subSplitOk(s){
+    if (!s) return false;
+    const gOk = (s.gainRel >= TMO.GAIN_REL && s.gainAbs >= TMO.GAIN_ABS)
+      || (s.locPre >= TMO.GAIN_LOCAL_PRE && s.locSuf >= TMO.GAIN_LOCAL_SUF && s.gainAbs >= TMO.GAIN_LOCAL_ABS);
+    if (!gOk) return false;
+    return s.locPre >= TMO.SUB_MUTUAL && s.locSuf >= TMO.SUB_MUTUAL;
+  }
+
+  function buildTriple(env, dur, c, minSeg, defMeter, dbg, buf){
+    const t1c = c.t1c, t2c = c.t2c;
+    let g1 = refineGrid(env, 0, Math.min(dur, t1c + 0.3), c.b1c, dur, 400);
+    if (!g1) g1 = { T: 60 / c.b1c, ph: 0, score: 0 };
+    let g2 = refineGrid(env, Math.max(0, t1c - 0.3), Math.min(dur, t2c + 0.3), c.b2c, dur, 400);
+    if (!g2) g2 = { T: 60 / c.b2c, ph: 0, score: 0 };
+    let g3 = refineGrid(env, Math.max(0, t2c - 0.3), dur, c.b3c, dur, 400);
+    if (!g3) g3 = { T: 60 / c.b3c, ph: 0, score: 0 };
+    const bpm1 = round1(60 / g1.T), bpm2 = round1(60 / g2.T), bpm3 = round1(60 / g3.T);
+    const anchor = round3(findFirstBeat(env, g1));
+    let t2 = refineBoundaryFold(env, dur, Math.max(0, t1c), dur, bpm2, bpm3, t2c, 16.0);
+    t2 = clamp(snapGridBeatUp(g3, t2), 1.0, dur - 1.0);
+    let t1 = refineBoundaryGrid(env, dur, g1, g2, t1c, 0, t2);
+    if (t1 === null) t1 = snapGridBeat(g2, t1c, 0.5);
+    t1 = clamp(t1, 1.0, t2 - 1.0);
+    const pairs = [[bpm1, bpm2], [bpm2, bpm3]];
+    for (const pr of pairs){
+      const ba = pr[0], bb = pr[1];
+      const diffRel = Math.abs(bb - ba) / Math.min(ba, bb);
+      const ratio = bb / ba;
+      if (diffRel < TMO.DIFF_REL) return null;
+      if ((ratio >= TMO.OCT_LO && ratio <= TMO.OCT_HI) || (ratio >= TMO.HALF_LO && ratio <= TMO.HALF_HI)) return null;
+    }
+    if (!tempoSegOk(t1, bpm1, minSeg) || !tempoSegOk(t2 - t1, bpm2, minSeg) || !tempoSegOk(dur - t2, bpm3, minSeg)) return null;
+    const sec1 = { id: 'sec1', bpm: bpm1, meter: defMeter, startSec: 0, endSec: t1, bars: 1 };
+    const sec2 = { id: 'sec2', bpm: bpm2, meter: defMeter, startSec: t1, endSec: t2, bars: 1 };
+    const sec3 = { id: 'sec3', bpm: bpm3, meter: defMeter, startSec: t2, endSec: round3(dur), bars: 1 };
+    const secs = [sec1, sec2, sec3];
+    const dbAlign = alignSectionDownbeats(env, secs, [g1, g2, g3], buf);
+    sec1.bars = sectionBars(sec1, 0, anchor);
+    sec2.bars = sectionBars(sec2, 1, anchor);
+    sec3.bars = sectionBars(sec3, 2, anchor);
+    dbg.mode = 'split-3';
+    dbg.refined = { bpm1, bpm2, bpm3, tSnap: t1, tSnap2: t2, anchor, bars1: sec1.bars, bars2: sec2.bars, bars3: sec3.bars };
+    dbg.triple = { via: c.which, t1c, t2c, mut: round2(c.mut), gainRel: round3(c.gainRel) };
+    if (dbAlign.length) dbg.downbeat = dbAlign;
+    return { bpm: bpm1, offset: anchor, sections: secs, debug: dbg };
+  }
+
+  function tryTripleSplit(env, dur, sp, minSeg, defMeter, dbg, buf){
+    const t2c = sp.t;
+    const cands = [];
+    // (a) sub-split the first stage [0, t2c]
+    {
+      const durL = t2c;
+      const minL = Math.min(TMO.MIN_SEC, durL * 0.3);
+      if (durL >= 2 * minL){
+        const eL = sliceOnsetEnv(env, 0, t2c);
+        const tb1 = tempoScoreTable(eL, durL, minL);
+        const pk1 = chooseTempoSplit(tb1, durL, minL);
+        const s1 = pk1.split;
+        if (s1 && subSplitOk(s1)) cands.push({ which: 'pre', t1c: s1.t, t2c, b1c: s1.b1, b2c: s1.b2, b3c: sp.b2, mut: Math.min(s1.locPre, s1.locSuf), gainRel: s1.gainRel });
+      }
+    }
+    // (b) sub-split the last stage [t2c, dur]
+    {
+      const durL = dur - t2c;
+      const minL = Math.min(TMO.MIN_SEC, durL * 0.3);
+      if (durL >= 2 * minL){
+        const eL = sliceOnsetEnv(env, t2c, dur);
+        const tb2 = tempoScoreTable(eL, durL, minL);
+        const pk2 = chooseTempoSplit(tb2, durL, minL);
+        const s2 = pk2.split;
+        if (s2 && subSplitOk(s2)) cands.push({ which: 'post', t1c: t2c, t2c: t2c + s2.t, b1c: sp.b1, b2c: s2.b1, b3c: s2.b2, mut: Math.min(s2.locPre, s2.locSuf), gainRel: s2.gainRel });
+      }
+    }
+    if (!cands.length) return null;
+    cands.sort((a, b) => b.mut - a.mut || b.gainRel - a.gainRel);
+    for (const c of cands){
+      const res = buildTriple(env, dur, c, minSeg, defMeter, dbg, buf);
+      if (res) return res;
+    }
+    return null;
+  }
+
+  function detectTempoSections(env, dur, force2, buf){
     const minSeg = Math.min(TMO.MIN_SEC, dur * 0.3);
     const tab = tempoScoreTable(env, dur, minSeg);
     const pick = chooseTempoSplit(tab, dur, minSeg);
@@ -4162,6 +4528,14 @@
       sec.bars = sectionBars(sec, 0, anchor);
       dbg.refinedBpm = bpm; dbg.anchor = anchor;
       return { bpm, offset: anchor, sections: [sec], debug: dbg };
+    }
+    /* up to 3 stages: when the 2-stage split is a real tempo change, check whether
+       one of its two stages is itself a two-tempo span (e.g. a slower intro before
+       the main section, which the 2-stage model merged into stage 1). A failed or
+       weak third-stage candidate simply falls through to the 2-stage result below. */
+    if (!force2){
+      const tri = tryTripleSplit(env, dur, sp, minSeg, defMeter, dbg, buf);
+      if (tri) return tri;
     }
     const tC = sp.t;
     let g1 = refineGrid(env, 0, Math.min(dur, tC + 0.3), sp.b1, dur, 400);
@@ -4200,11 +4574,13 @@
     }
     const sec1 = { id: 'sec1', bpm: bpm1, meter: defMeter, startSec: 0, endSec: tSnap, bars: 1 };
     const sec2 = { id: 'sec2', bpm: bpm2, meter: defMeter, startSec: tSnap, endSec: round3(dur), bars: 1 };
+    const dbAlign = alignSectionDownbeats(env, [sec1, sec2], [g1, g2], buf);
     sec1.bars = sectionBars(sec1, 0, anchor);
     sec2.bars = sectionBars(sec2, 1, anchor);
     dbg.mode = force2 && !gainOk && !localOk ? 'split-forced' : 'split';
     dbg.refined = { bpm1, bpm2, tSnap, anchor, bars1: sec1.bars };
     dbg.boundary = boundary;
+    if (dbAlign.length) dbg.downbeat = dbAlign;
     return { bpm: bpm1, offset: anchor, sections: [sec1, sec2], debug: dbg };
   }
 
@@ -4214,7 +4590,7 @@
       const dur = (buf && buf.duration && isFinite(buf.duration)) ? buf.duration : (buf.length / (buf.sampleRate || 44100));
       const env = buildOnsetEnv(buf);
       if (env){
-        const res = detectTempoSections(env, dur, force2);
+        const res = detectTempoSections(env, dur, force2, buf);
         if (res) return res;
       }
       const single = analyzeSingleLegacy(buf);
@@ -4232,7 +4608,8 @@
       return '자동 분석 ' + fmtBpm(secs[0].bpm) + ' BPM · 첫 박 ' + Math.round(S.anchor * 1000) + ' ms — 다르면 아래에서 맞춰 주세요';
     }
     const chain = secs.map(s => fmtBpm(s.bpm)).join(' → ');
-    return '자동 분석 · ' + secs.length + '단계 (' + chain + ' BPM, 전환 ' + fmtTime(secs[1].startSec) + ') — 다르면 아래 ‘구간 편집’에서 맞춰 주세요';
+    const trans = secs.slice(1).map(s => fmtTime(s.startSec)).join(' · ');
+    return '자동 분석 · ' + secs.length + '단계 (' + chain + ' BPM, 전환 ' + trans + ') — 다르면 아래 ‘구간 편집’에서 맞춰 주세요';
   }
 
   function applyAnalysisResult(res){
@@ -4731,7 +5108,13 @@
     if (dbg.bpm0 !== undefined && dbg.bpm0 !== null) out.bpm0 = round1(dbg.bpm0);
     if (dbg.anchor !== undefined && dbg.anchor !== null) out.anchor = round3(dbg.anchor);
     if (dbg.split) out.split = { t: dbg.split.t, b1: dbg.split.b1, b2: dbg.split.b2, gainRel: round3(dbg.split.gainRel || 0) };
-    if (dbg.refined) out.refined = { bpm1: dbg.refined.bpm1, bpm2: dbg.refined.bpm2, tSnap: dbg.refined.tSnap, anchor: dbg.refined.anchor, bars1: dbg.refined.bars1 };
+    if (dbg.refined){
+      out.refined = { bpm1: dbg.refined.bpm1, bpm2: dbg.refined.bpm2, tSnap: dbg.refined.tSnap, anchor: dbg.refined.anchor, bars1: dbg.refined.bars1 };
+      if (dbg.refined.bpm3 !== undefined) out.refined.bpm3 = dbg.refined.bpm3;
+      if (dbg.refined.tSnap2 !== undefined) out.refined.tSnap2 = dbg.refined.tSnap2;
+    }
+    if (dbg.triple) out.triple = dbg.triple;
+    if (Array.isArray(dbg.downbeat) && dbg.downbeat.length) out.downbeat = dbg.downbeat;
     const b = dbg.boundary || null;
     if (b){
       out.from = b.from;
