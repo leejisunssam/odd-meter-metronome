@@ -1646,6 +1646,7 @@
     counting:false, countBeat:0, countBeats:0, countToken:0,
     countQueue:[], countBus:null, countNodes:[], countRaf:0, countEnd:0,
     songAnchor:0, acAnchor:0, lastK:null, upcoming:[], queue:[],
+    schedK:-Infinity, paintedK:-Infinity, mLast:0, mStep:0, mJumps:[], syncTrace:[],
     raf:0, timer:0, scrubbing:false, clockMode:'', shown:null,
     record:false, beatLog:[], srcToken:0,
     sections:[], secSeq:0, nextBeat:null, activeSec:0, ledBeats:0, countSec:0, reanalyzing:false, secEditOpen:false, rate:1,
@@ -1909,6 +1910,8 @@
     S.nextBeat = null;
     S.queue.length = 0;
     S.shown = null;
+    S.schedK = -Infinity; S.paintedK = -Infinity;
+    S.mLast = S.el ? (Number(S.el.currentTime) || 0) : 0; S.mJumps.length = 0;
   }
 
   function setSongBpm(v, persist){
@@ -2482,6 +2485,28 @@
     });
   }
 
+  /* Media currentTime can arrive in coarse steps (e.g. 250 ms on Android WebView).
+     Learn the step from its jumps; the true song position then lies in [m, m + step),
+     so a clock correction only acts when the prediction leaves that interval. */
+  function trackMediaClock(m){
+    m = Number(m) || 0;
+    if (m > S.mLast + 1e-4){
+      const dm = m - S.mLast;
+      if (dm < 1.5){
+        S.mJumps.push(dm);
+        if (S.mJumps.length > 12) S.mJumps.shift();
+      }
+      S.mLast = m;
+    } else if (m < S.mLast - 1e-4){
+      S.mLast = m; S.mJumps.length = 0;   // seeked backwards: start a new window
+    }
+    const jm = S.mJumps;
+    let big = 0, mn = Infinity;
+    for (let i = 0; i < jm.length; i++){ if (jm[i] >= 0.04){ big++; if (jm[i] < mn) mn = jm[i]; } }
+    S.mStep = (big >= 1 && big >= Math.ceil(jm.length * 0.5)) ? Math.min(0.3, mn) : 0;
+    return S.mStep;
+  }
+
   function songTick(){
     if (!S.playing || !S.el) return;
     const mode = songClockInfo();
@@ -2493,20 +2518,35 @@
       S.nextBeat = null;
       S.queue.length = 0;
       cancelSongUpcoming();
+      S.schedK = S.paintedK;   // beats already heard are never laid on the audio clock again
     }
-    // follow the media clock (song position advances at playbackRate = S.rate)
+    // follow the media clock (song position advances at playbackRate = S.rate).
+    // Some devices report currentTime in coarse steps (e.g. 250 ms on Android WebView).
+    // Learn the step size and treat the reading as the interval [m, m + step): correct
+    // only when the prediction is definitely outside it — and a re-anchor keeps the beat
+    // cursor and already-laid beats, so the same click is never scheduled twice.
     if (!S.el.paused){
-      const m = S.el.currentTime;
-      let pred = S.songAnchor + (acNow - S.acAnchor) * S.rate;
-      const err = pred - m;
-      if (Math.abs(err) > 0.08){
-        S.songAnchor = m; S.acAnchor = acNow;
-        S.nextBeat = null;
-        S.queue.length = 0;
-        cancelSongUpcoming();
+      const m = Number(S.el.currentTime) || 0;
+      const step = trackMediaClock(m);
+      const pred = S.songAnchor + (acNow - S.acAnchor) * S.rate;
+      // coarse currentTime: true position is in [m, m + step) — only correct when the
+      // prediction is definitely outside that interval, so a coarse clock cannot make
+      // the predicted grid swing. Fine currentTime (step 0) corrects as before.
+      let err = 0, target = m;
+      if (step >= 0.04){
+        if (pred > m + step){ err = pred - (m + step); target = m + step; }
+        else if (pred < m){ err = pred - m; target = m; }
+      } else {
+        err = pred - m; target = m;
+      }
+      if (Math.abs(err) > 0.25){
+        // a real jump (stall / seek): re-anchor the song clock only — keep S.nextBeat,
+        // the queue and the upcoming clicks so a beat is never scheduled twice
+        S.songAnchor = target; S.acAnchor = acNow;
       } else if (Math.abs(err) > 0.002){
         S.acAnchor += err * 0.05 / Math.max(0.1, S.rate);
       }
+      if (S.record){ S.syncTrace.push({ac:+acNow.toFixed(3), m:+m.toFixed(3), step:+step.toFixed(3), pred:+pred.toFixed(3), err:+err.toFixed(3)}); if (S.syncTrace.length > 600) S.syncTrace.shift(); }
     }
     const songNow = S.songAnchor + (acNow - S.acAnchor) * S.rate;
     const horizon = (mode === 'audio') ? 0.14 : 0.05;
@@ -2514,11 +2554,13 @@
     let guard = 0;
     while (S.nextBeat && guard++ < 64){
       const nb = S.nextBeat;
+      if (nb.k <= S.schedK){ S.nextBeat = nextAfterBeat(nb); continue; }
       const tAcRaw = acNow + (nb.tSong - songNow) / S.rate;
       if (tAcRaw > acNow + horizon) break;
       if (nb.tSong >= -0.001 && tAcRaw >= acNow - SCHED_GRACE){
         const tAc = Math.max(tAcRaw, acNow + 0.003);
         scheduleSongBeat(nb, tAc, songNow, horizon);
+        S.schedK = nb.k;
       }
       S.nextBeat = nextAfterBeat(nb);
     }
@@ -2526,6 +2568,7 @@
 
   function paintSongBeat(e){
     S.shown = e;
+    S.paintedK = e.k;
     const sec = S.sections[e.sec] || null;
     if (S.activeSec !== e.sec){
       S.activeSec = e.sec;
@@ -2663,6 +2706,7 @@
         try { el.currentTime = pos0; } catch(e){}
       }
     }
+    S.mLast = el ? (Number(el.currentTime) || 0) : 0; S.mJumps.length = 0;
     applyElRate(el);
     if (audio && audio.state === 'running'){
       const bus = newBus();
@@ -2740,13 +2784,18 @@
       const exp = S.countPre + (now - S.countT0) * S.countRate;
       if (exp >= 0){
         const m = Number(S.el.currentTime) || 0;
+        const step = trackMediaClock(m);   // learn this device's currentTime step before the downbeat
         const target0 = Math.max(0, S.countPre);
         if (!S.countDetectAt && m > target0 + 0.004){
           S.countDetectAt = now;
           const lat = now - (m - target0) / Math.max(0.05, S.countRate) - S.countCallAt;
           if (isFinite(lat) && lat >= -0.02 && lat <= 0.16) S.audioLatency = clamp(0.5 * (S.audioLatency || 0) + 0.5 * lat, 0, 0.1);
         }
-        const err = exp - m;
+        // only correct when the planned position is definitely outside the currentTime reading
+        let err = exp - m;
+        if (step >= 0.04){
+          err = exp > m + step ? exp - (m + step) : (exp < m ? exp - m : 0);
+        }
         if (Math.abs(err) > 0.15 && now - S.countLastFix > 0.5){
           try { S.el.currentTime = exp; } catch(e){}
           S.countLastFix = now;
@@ -2841,9 +2890,20 @@
     S.countAudioStarted = false;
     S.playing = true;
     S.lastK = null; S.nextBeat = null; S.queue.length = 0; S.upcoming.length = 0; S.shown = null;
+    S.schedK = -Infinity; S.paintedK = -Infinity;
+    const acT = songClock();
     S.clockMode = songClockInfo();
-    S.songAnchor = el.currentTime || 0;
-    S.acAnchor = songClock();
+    if (fromCountIn && isFinite(S.countFirstT) && S.countFirstT > 0){
+      // continue the count-in beat grid exactly: the song's Measure 1 Beat 1 is one
+      // count-in beat after the last count-in click, regardless of how coarse or late
+      // the media element's currentTime reading is
+      S.songAnchor = S.countFb + (acT - S.countFirstT) * S.rate;
+      S.acAnchor = acT;
+    } else {
+      S.songAnchor = el.currentTime || 0;
+      S.acAnchor = acT;
+    }
+    if (!fromCountIn){ S.mLast = Number(el.currentTime) || 0; S.mJumps.length = 0; }
     const sidx = sectionAt(S.songAnchor);
     S.activeSec = sidx;
     if (S.sections[sidx]) S.bpm = S.sections[sidx].bpm;
@@ -2943,6 +3003,7 @@
       S.acAnchor = songClock();
       S.clockMode = songClockInfo();
       resetSongGrid();
+      S.mLast = Number(S.el.currentTime) || t; S.mJumps.length = 0;
       clearLights();
     }
     updateSongTimeUI();
@@ -6610,6 +6671,7 @@
       countCallAt: S.countCallAt || 0, countDetectAt: S.countDetectAt || 0, countAudioAt: S.countAudioAt, countAudioStarted: S.countAudioStarted, countNoPre: !!S.countNoPre, audioLatency: S.audioLatency || 0,
       syncLeadMs: S.syncLeadMs || 0, countStartDelayMs: S.countStartDelayMs || 0,
       fadeActive: !!S.countFade, fadeCur: S.countFade ? S.countFade.cur : null, fadeTarget: S.countFade ? S.countFade.to : null,
+      mediaStep: S.mStep || 0, schedK: S.schedK, paintedK: S.paintedK,
       rate: S.rate, practiceBpm: S.bpm * S.rate,
       playbackRate: S.el ? S.el.playbackRate : null, preservesPitch: S.el ? S.el.preservesPitch : null,
       status: anStatusEl.textContent,
@@ -6644,6 +6706,7 @@
     songNow(){ return currentSongTime(); },
     songBeats(){ return S.beatLog.slice(); },
     countLog(){ return S.countLog.slice(); },
+    syncTrace(){ return S.syncTrace.slice(); },
     paintLog(){ return S.paintLog.slice(); },
     fadeLog(){ return S.fadeLog.slice(); },
     fade(){ return S.countFade ? { active:true, t0:+S.countFade.t0.toFixed(3), dur:S.countFade.dur, landAt:+(S.countFade.landAt || 0).toFixed(3), cur:S.countFade.cur, to:S.countFade.to } : { active:false }; },
@@ -6671,7 +6734,7 @@
       })) : []
     }; },
     lastBoundaryDebug(){ return summarizeAnalysisDebug(S.lastAnalysis); },
-    songRecord(on){ S.record = !!on; S.beatLog.length = 0; },
+    songRecord(on){ S.record = !!on; S.beatLog.length = 0; S.syncTrace.length = 0; },
     masterGain(){ return master ? master.gain.value : null; },
     audioState(){ return audio ? audio.state : null; },
     audioChain(){ return {
