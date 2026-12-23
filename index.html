@@ -98,6 +98,8 @@
     transition:background .1s, border-color .1s, color .1s, transform .1s;
   }
   .led.strong{width:50px; height:50px; font-size:13.5px; border-color:#3d424b}
+  .led.mid{width:44px; height:44px; border-color:#2f343c}
+  .led.strong.hit, .led.mid.hit{filter:drop-shadow(0 0 9px var(--accent))}
   .led.hit{background:var(--accent); border-color:var(--accent); color:var(--accent-ink); transform:scale(1.07)}
   .led.strong.hit{filter:drop-shadow(0 0 9px var(--accent))}
   body.counting .led.hit{background:#8e939c; border-color:#8e939c; color:#12141a; filter:none}
@@ -598,7 +600,7 @@
   <section class="stage">
     <div class="tempo">
       <div class="num" id="bpmNum">80</div>
-      <div class="unit">BPM</div>
+      <div class="unit" id="bpmUnit">BPM</div>
     </div>
     <div class="sub">
       <span id="secLabel">1단계</span>
@@ -1217,7 +1219,7 @@
     const rec = { start:t0, end:t0 + n*spb, bus, sources:[], stage:meta.stage, barInStage:meta.barInStage, pre:meta.pre || null };
     for (let i=0;i<n;i++){
       const t = t0 + i*spb;
-      const acc = phase === 'count' ? (i === 0 ? 2 : 0) : accentFor(i);
+      const acc = phase === 'count' ? accForMeter(n, i) : accentFor(i);
       const nodes = clickAt(bus, t, acc);
       if (nodes) rec.sources.push.apply(rec.sources, nodes);
       P.queue.push({ time:t, phase, bpm, stage:meta.stage, barInStage:meta.barInStage, beat:i, beats:n });
@@ -1397,6 +1399,21 @@
      painting
      ============================================================ */
   const bpmNum   = document.getElementById('bpmNum');
+  const bpmUnitEl = document.getElementById('bpmUnit');
+  /* in 6/8 the BPM number is the eighth-note rate (♪) that each click follows;
+     show the dotted-quarter pulse (♩. = ♪ / 3) that the bar is felt in beside it */
+  function updateBpmUnit(bpm, meterBeats){
+    if (!bpmUnitEl) return;
+    const m = Math.round(Number(meterBeats) || 0);
+    const v = Number(bpm);
+    const txt = (m === 6 && v > 0) ? ('BPM · ♩.' + fmtBpm(v / 3)) : 'BPM';
+    if (bpmUnitEl.textContent !== txt) bpmUnitEl.textContent = txt;
+  }
+  function bpmLabelText(bpm, meterBeats){
+    const m = Math.round(Number(meterBeats) || 0);
+    if (m === 6) return '6/8 · ♩.' + fmtBpm(bpm / 3) + ' (♪' + fmtBpm(bpm) + ') BPM';
+    return fmtBpm(bpm) + ' BPM';
+  }
   const secLabel = document.getElementById('secLabel');
   const barLabel = document.getElementById('barLabel');
   const beatsEl  = document.getElementById('beats');
@@ -1486,11 +1503,12 @@
   function paint(e){
     P.shown = e;
     if (!audio){
-      const acc0 = e.phase === 'count' ? (e.beat === 0 ? 2 : 0) : accentFor(e.beat);
+      const acc0 = e.phase === 'count' ? accForMeter(e.beats, e.beat) : accentFor(e.beat);
       fallbackClick(acc0);
     }
     setAccent(e.stage);
     bpmNum.textContent = e.bpm;
+    updateBpmUnit(e.bpm, beats());
     if (shownBpm !== null && shownBpm !== e.bpm){
       bpmNum.classList.remove('flash');
       void bpmNum.offsetWidth;
@@ -1504,7 +1522,7 @@
       secLabel.textContent = '예비박';
       barLabel.textContent = (e.beat + 1) + ' / ' + e.beats;
       lightBeat(e.beat);
-      fireFlash(COUNT_LED_COLOR, e.beat === 0);
+      fireFlash(COUNT_LED_COLOR, accForMeter(e.beats, e.beat) === 2);
       paintMap(0, 0);
       setBadge('예비박', true);
       return;
@@ -1603,6 +1621,7 @@
     shownBpm = null;
     setAccent(0);
     bpmNum.textContent = state.a.bpm;
+    updateBpmUnit(state.a.bpm, beats());
     secLabel.textContent = '1단계';
     barLabel.textContent = state.mode === 'auto' ? (state.autoBars + '마디') : '버튼 대기';
     clearLights();
@@ -1624,6 +1643,7 @@
     setAccentSec(sidx);
     if (sec) ensureSongBeats(meterBeatsOf(sec));
     bpmNum.textContent = fmtBpm(S.bpm * S.rate);
+    updateBpmUnit(S.bpm * S.rate, sec ? meterBeatsOf(sec) : beats());
     secLabel.textContent = '곡';
     barLabel.textContent = meterKeyOf(sec ? meterBeatsOf(sec) : beats());
     if (document.activeElement !== songBpmEl) songBpmEl.value = fmtBpm(S.bpm);
@@ -1800,7 +1820,11 @@
   function pracBpmOf(origBpm){ return origBpm * S.rate; }
   function stageBadgeText(idx, sec){
     const p = fmtBpm(sec.bpm * S.rate);
-    return (idx + 1) + '단계 · ' + p + ' BPM' + (Math.abs(S.rate - 1) > 0.0005 ? ' (원곡 ' + fmtBpm(sec.bpm) + ')' : '');
+    const m = meterBeatsOf(sec);
+    const core = (m === 6)
+      ? ('♩.' + fmtBpm(sec.bpm * S.rate / 3) + ' (♪' + p + ') BPM')
+      : (p + ' BPM');
+    return (idx + 1) + '단계 · ' + core + (Math.abs(S.rate - 1) > 0.0005 ? ' (원곡 ' + fmtBpm(sec.bpm) + ')' : '');
   }
   function updateRateUI(force){
     if (!rateStatusEl) return;
@@ -1808,7 +1832,11 @@
     const base = activeOrigBpm();
     const prac = base * S.rate;
     if (force || document.activeElement !== practiceBpmEl) practiceBpmEl.value = String(Math.round(prac));
-    const st = '연습 ' + fmtBpm(prac) + ' BPM · ' + S.rate.toFixed(2) + 'x / 원곡 ' + fmtBpm(base) + ' BPM';
+    const rsec = (S.sections && S.sections[currentSecIdx()]) || (S.sections && S.sections[0]) || null;
+    const r6 = rsec && meterBeatsOf(rsec) === 6;
+    const st = r6
+      ? ('연습 ♩.' + fmtBpm(prac / 3) + ' (♪' + fmtBpm(prac) + ') BPM · ' + S.rate.toFixed(2) + 'x / 원곡 ♩.' + fmtBpm(base / 3) + ' (♪' + fmtBpm(base) + ') BPM')
+      : ('연습 ' + fmtBpm(prac) + ' BPM · ' + S.rate.toFixed(2) + 'x / 원곡 ' + fmtBpm(base) + ' BPM');
     if (rateStatusEl.textContent !== st) rateStatusEl.textContent = st;
     if (rateResetBtn) rateResetBtn.disabled = Math.abs(S.rate - 1) < 0.0005;
     if (rateChipsEl){
@@ -2355,7 +2383,7 @@
     const aidx = S.sections.length ? currentSecIdx() : 0;
     const asec = S.sections[aidx] || null;
     offsetValEl.textContent = Math.round((asec ? sectionOrigin(asec, aidx) : S.anchor) * 1000) + ' ms';
-    if (!S.playing) bpmNum.textContent = fmtBpm(S.bpm * S.rate);
+    if (!S.playing){ bpmNum.textContent = fmtBpm(S.bpm * S.rate); updateBpmUnit(S.bpm * S.rate, asec ? meterBeatsOf(asec) : beats()); }
     refreshStartSyncUI();
     syncMixer();
   }
@@ -2420,6 +2448,8 @@
       void bpmNum.offsetWidth;
       bpmNum.classList.add('flash');
     }
+    const sec = S.sections[currentSecIdx()] || S.sections[0];
+    updateBpmUnit(v, sec ? meterBeatsOf(sec) : beats());
   }
 
   function makeBeat(secIdx, j){
@@ -2730,7 +2760,7 @@
       S.countBus = bus;
       if (bus){
         for (let i = 0; i < n; i++){
-          const nodes = clickAt(bus, t0 + i * spb, i === 0 ? 2 : 0);
+          const nodes = clickAt(bus, t0 + i * spb, accForMeter(n, i));
           if (nodes) S.countNodes.push.apply(S.countNodes, nodes);
         }
       }
@@ -2782,8 +2812,8 @@
     secLabel.textContent = '예비박';
     barLabel.textContent = (ev.beat + 1) + ' / ' + ev.beats;
     setBadge('예비박 ' + (ev.beat + 1) + ' / ' + ev.beats, true);
-    fireFlash(COUNT_LED_COLOR, ev.beat === 0);
-    if (!audio) fallbackClick(ev.beat === 0 ? 2 : 0);
+    fireFlash(COUNT_LED_COLOR, accForMeter(ev.beats, ev.beat) === 2);
+    if (!audio) fallbackClick(accForMeter(ev.beats, ev.beat));
     S.countLog.push({ beat: ev.beat, beats: ev.beats, acNow: +songClock().toFixed(4), perf: +(performance.now() / 1000).toFixed(4),
       elTime: S.el ? +Number(S.el.currentTime).toFixed(4) : null });
     if (S.countLog.length > 64) S.countLog.splice(0, S.countLog.length - 64);
@@ -3005,6 +3035,7 @@
       barLabel.textContent = '총 ' + sec.bars + '마디 중 ' + barInSec + '마디째';
     } else if (!S.playing){
       bpmNum.textContent = fmtBpm(S.bpm * S.rate);
+      updateBpmUnit(S.bpm * S.rate, meterBeatsOf(sec));
     }
     updateSecProgressAt(t);
     updateRateUI();
@@ -3280,18 +3311,29 @@
       if (peak < 1e-5) return null;
       const onset = new Float32Array(frames);
       const onsetLow = new Float32Array(frames);
+      const onsetHi = new Float32Array(frames);
+      /* upper band (snare / clap / hats): the part of the broadband RMS above the
+         160 Hz low band; its onset accent tells a 6/8 backbeat (beat 4) from beat 1 */
+      const envHi = new Float32Array(frames);
+      for (let i = 0; i < frames; i++){
+        const d = env[i] * env[i] - envLow[i] * envLow[i];
+        envHi[i] = d > 0 ? Math.sqrt(d) : 0;
+      }
       let prevF = Math.log1p(200 * env[0]);
       let prevL = Math.log1p(600 * envLow[0]);
+      let prevH = Math.log1p(200 * envHi[0]);
       for (let i = 1; i < frames; i++){
         const curF = Math.log1p(200 * env[i]);
         const curL = Math.log1p(600 * envLow[i]);
-        const dF = curF - prevF, dL = curL - prevL;
+        const curH = Math.log1p(200 * envHi[i]);
+        const dF = curF - prevF, dL = curL - prevL, dH = curH - prevH;
         const dlP = dL > 0 ? dL : 0;
         onset[i] = (dF > 0 ? dF : 0) + 0.8 * dlP;
         onsetLow[i] = dlP;
-        prevF = curF; prevL = curL;
+        onsetHi[i] = dH > 0 ? dH : 0;
+        prevF = curF; prevL = curL; prevH = curH;
       }
-      return { onset, onsetLow, frames, hopSec };
+      return { onset, onsetLow, onsetHi, frames, hopSec };
     } catch(e){ return null; }
   }
 
@@ -3300,7 +3342,7 @@
     const hopSec = env.hopSec;
     const i0 = Math.max(0, Math.floor(a / hopSec));
     const i1 = Math.min(env.frames, Math.floor(b / hopSec));
-    return { onset: env.onset.slice(i0, i1), onsetLow: env.onsetLow.slice(i0, i1), frames: Math.max(0, i1 - i0), hopSec };
+    return { onset: env.onset.slice(i0, i1), onsetLow: env.onsetLow.slice(i0, i1), onsetHi: env.onsetHi ? env.onsetHi.slice(i0, i1) : null, frames: Math.max(0, i1 - i0), hopSec };
   }
   /* free-phase fold score of one segment [a,b] at one tempo — the same quantity
      tempoScoreTable accumulates into its whole/prefix/suffix scores, evaluated on an
@@ -4545,11 +4587,187 @@
     return null;
   }
 
+  /* ---- compound (6/8) meter detection --------------------------------------
+     A 6/8 song runs on a slow dotted-quarter pulse (♩.) whose eighth notes
+     (♪ = 3 × ♩.) form a fast, steady grid. A 4/4 tempo estimator only sees
+     that grid as the eighth note of a quarter beat (bpm0) and reports bogus
+     3:2 / 2:1 tempo changes around the same grid (e.g. ♪/2 ≈ 87 → ♩.×2 ≈ 117
+     → 3 stages). On the fast eighth grid e = 2 × bpm0 the accent support
+     (onset + low band + upper band) of each beat is folded by beat index:
+       · 6/8 — the bar is two ternary pulses: mod 3 has one strong residue
+         (the pulse), mod 6 has strong residues r (beat 1) and r+3 (beat 4),
+         and mod 4 (a 4/4 bar) is flat;
+       · 4/4 — mod 4 / mod 2 accents dominate and mod 3 is flat.
+     The slow pulse p = e / 3 must fit the whole song better than bpm0 (fold
+     score per beat) and keep doing so across 20 s windows, so a real tempo
+     change is never swallowed. The app's 6/8 meter schedules six eighth-note
+     beats per bar (METERS['6/8'].beats = 6), so the returned bpm is the
+     eighth-note rate ♪ = 3 × ♩. (175 → ♩. 58.3); the UI shows ♩. next to it. */
+  const TMC6 = {
+    E_LO: 120, E_HI: 260,            // eighth-note grid range (♪ BPM)
+    PULSE_LO: 40, PULSE_HI: 87,      // dotted-quarter pulse range (♩. BPM)
+    HW: 0.06,                        // onset support half-window around a beat
+    MOD3_MIN: 1.14,                  // ternary pulse accent (strongest mod-3 residue / mean)
+    MOD3_OVER_MOD2: 1.06,            // ternary pulse must beat the binary fold
+    BAR_MIN: 1.18,                   // 6/8 bar accent (strongest residue / mean)
+    SECOND_MIN: 1.04,                // beat 4 accent (residue r+3 / mean)
+    PEAK_NEIGHBORS: 1.15,            // beat 1 vs the mean of its two neighbours
+    MOD4_RATIO: 0.93,                // 4/4 bar fold (mod 4) / 6/8 bar peak
+    PULSE_GAIN: 1.15,                // pulse fold score / bpm0 fold score
+    WIN: 20, WIN_FRAC: 0.45, WIN_SHARE: 0.70,
+    MIN_DUR: 24
+  };
+  /* phase-fold score with phase bins no wider than one hop frame even for slow
+     tempos (foldScoreRange caps B at 96, which inflates tempos under ~62 BPM) */
+  function foldScoreFull(env, a, b, bpm){
+    const onset = env.onset, frames = env.frames, hopSec = env.hopSec;
+    const i0 = Math.max(0, Math.floor(a / hopSec)), i1 = Math.min(frames, Math.floor(b / hopSec));
+    if (i1 - i0 < 40) return 0;
+    const T = 60 / bpm;
+    const B = Math.max(8, Math.min(384, Math.round(T / hopSec)));
+    const dph = hopSec / T;
+    const H = new Float64Array(B);
+    let ph = 0, sum = 0;
+    for (let i = i0; i < i1; i++){
+      const f = ph * B, b0 = Math.floor(f) % B, w = f - Math.floor(f);
+      H[b0] += onset[i] * (1 - w); H[(b0 + 1) % B] += onset[i] * w;
+      ph += dph; if (ph >= 1) ph -= 1;
+      sum += onset[i];
+    }
+    let mx = 0;
+    for (let r = 0; r < B; r++){
+      const v = 0.25 * H[(r + B - 1) % B] + 0.5 * H[r] + 0.25 * H[(r + 1) % B];
+      if (v > mx) mx = v;
+    }
+    const beats = Math.max(1e-9, (b - a) * bpm / 60);
+    const base = sum / Math.max(1, i1 - i0);
+    const c = mx / beats - base;
+    return c > 0 ? c : 0;
+  }
+  /* accent support (on / low / high band) of an eighth grid's beats, folded by
+     beat index mod m for m = 2, 3, 4 and 6; each profile is normalised to mean 1 */
+  function compoundAccentProfiles(env, g, dur){
+    const T = g.T, ph = g.ph, hopSec = env.hopSec, frames = env.frames;
+    const bands = [['on', env.onset], ['low', env.onsetLow], ['hi', env.onsetHi || env.onset]];
+    const k0 = Math.ceil((0.4 - ph) / T - 1e-9);
+    const k1 = Math.floor((dur - 0.4 - ph) / T + 1e-9);
+    const n = Math.max(0, k1 - k0 + 1);
+    const sup = { on: new Float32Array(n), low: new Float32Array(n), hi: new Float32Array(n) };
+    for (let k = k0; k <= k1; k++){
+      const t = ph + k * T, j = k - k0;
+      sup.on[j] = onsetSupport(env.onset, frames, hopSec, t, TMC6.HW);
+      sup.low[j] = onsetSupport(env.onsetLow, frames, hopSec, t, TMC6.HW);
+      sup.hi[j] = onsetSupport(env.onsetHi || env.onset, frames, hopSec, t, TMC6.HW);
+    }
+    const out = {};
+    for (const m of [2, 3, 4, 6]){
+      const comp = new Float64Array(m);
+      for (const key of ['on', 'low', 'hi']){
+        const arr = sup[key];
+        const s = new Float64Array(m), c = new Float64Array(m);
+        for (let j = 0; j < n; j++){
+          const r = (((k0 + j) % m) + m) % m;
+          s[r] += arr[j]; c[r]++;
+        }
+        let tot = 0;
+        for (let r = 0; r < m; r++){ s[r] = c[r] ? s[r] / c[r] : 0; tot += s[r]; }
+        const mean = tot / m;
+        for (let r = 0; r < m; r++) comp[r] += mean > 0 ? (s[r] / mean) / 3 : 0;
+      }
+      out[m] = comp;
+    }
+    return { prof: out, n, k0, k1 };
+  }
+  function maxOfArr(arr){
+    let mx = -1e9, idx = 0;
+    for (let k = 0; k < arr.length; k++) if (arr[k] > mx){ mx = arr[k]; idx = k; }
+    return { max: mx, idx };
+  }
+  function tryCompoundMeter(env, dur, pick){
+    if (!env || !pick || !(dur >= TMC6.MIN_DUR)) return null;
+    const b0 = pick.bpm0;
+    if (!(b0 > 0)) return null;
+    const cands = [];
+    const add = v => {
+      if (!(v >= TMC6.E_LO && v <= TMC6.E_HI)) return;
+      for (const c of cands) if (Math.abs(c - v) <= 0.01 * v) return;
+      cands.push(v);
+    };
+    add(b0 * 2);                                           // eighth note of the engine's beat
+    if (pick.split){ add(pick.split.b1 * 2); add(pick.split.b2 * 2); }
+    if (b0 >= TMC6.E_LO) add(b0);                          // engine already on the fast grid
+    if (!cands.length) return null;
+    const baseScore = foldScoreFull(env, 0, dur, b0);
+    for (const e0 of cands){
+      const g = refineGrid(env, 0, dur, e0, dur, 400);
+      if (!g) continue;
+      const e = 60 / g.T;
+      if (!(e >= TMC6.E_LO && e <= TMC6.E_HI)) continue;
+      const pulse = e / 3;
+      if (!(pulse >= TMC6.PULSE_LO && pulse <= TMC6.PULSE_HI)) continue;
+      /* the pulse must sit in a 3:2 (or 1:3) relation to the main tempo — not the
+         plain half/quarter (2:1) of a binary 4/4 beat */
+      const rel = b0 / pulse;
+      if (Math.abs(rel / 1.5 - 1) > 0.04 && Math.abs(rel / 3 - 1) > 0.04) continue;
+      const acc = compoundAccentProfiles(env, g, dur);
+      if (acc.n < 24) continue;
+      const p6 = acc.prof[6], p3 = acc.prof[3], p2 = acc.prof[2], p4 = acc.prof[4];
+      const m6 = maxOfArr(p6), m3 = maxOfArr(p3), m2 = maxOfArr(p2), m4 = maxOfArr(p4);
+      const r0 = m6.idx;
+      const second = p6[(r0 + 3) % 6];
+      const neigh = (p6[(r0 + 5) % 6] + p6[(r0 + 1) % 6]) / 2;
+      if (!(m3.max >= TMC6.MOD3_MIN)) continue;
+      if (!(m3.max >= TMC6.MOD3_OVER_MOD2 * m2.max)) continue;
+      if (!(m6.max >= TMC6.BAR_MIN)) continue;
+      if (!(second >= TMC6.SECOND_MIN)) continue;
+      if (!(m6.max >= TMC6.PEAK_NEIGHBORS * neigh)) continue;
+      if (!(m4.max <= TMC6.MOD4_RATIO * m6.max)) continue;
+      const sPulse = foldScoreFull(env, 0, dur, pulse);
+      if (!(sPulse >= TMC6.PULSE_GAIN * baseScore)) continue;
+      let winN = 0, winOk = 0;
+      for (let a = 0; a + 8 <= dur; a += TMC6.WIN){
+        const b = Math.min(dur, a + TMC6.WIN);
+        winN++;
+        if (foldScoreFull(env, a, b, pulse) >= TMC6.WIN_FRAC * sPulse) winOk++;
+      }
+      if (winN && winOk / winN < TMC6.WIN_SHARE) continue;
+      const bpm = round1(e);
+      const first = round3(findFirstBeat(env, g));
+      const kFirst = Math.round((first - g.ph) / g.T);
+      const bFirst = ((kFirst % 6) + 6) % 6;
+      const shift = ((r0 - bFirst) + 6) % 6;
+      let anchor = round3(g.ph + (kFirst + shift) * g.T);
+      if (!(anchor >= 0) || anchor > dur - 2 * g.T) anchor = Math.max(0, first);
+      const sec = { id: 'sec1', bpm, meter: 6, startSec: 0, endSec: round3(dur), bars: 1 };
+      sec.bars = sectionBars(sec, 0, anchor);
+      return {
+        bpm, offset: anchor, sections: [sec],
+        debug: {
+          bpm0: pick.bpm0, score1: pick.score1, wholeRaw: pick.wholeRaw, split: pick.split,
+          mode: 'compound-6/8', refinedBpm: bpm, anchor,
+          compound: {
+            eighthBpm: bpm, pulseBpm: round1(pulse), r0, shift,
+            mod3: Array.from(p3).map(round3), mod6: Array.from(p6).map(round3),
+            mod4: Array.from(p4).map(round3), mod2: Array.from(p2).map(round3),
+            sPulse: round3(sPulse), sBase: round3(baseScore), winOk, winN
+          }
+        }
+      };
+    }
+    return null;
+  }
+
   function detectTempoSections(env, dur, force2, buf){
     const minSeg = Math.min(TMO.MIN_SEC, dur * 0.3);
     const tab = tempoScoreTable(env, dur, minSeg);
     const pick = chooseTempoSplit(tab, dur, minSeg);
     const sp = pick.split;
+    /* a 6/8 song read on a 4/4 beat shows one fast eighth grid with a fake 3:2 /
+       2:1 tempo split around it — take the single 6/8 reading when it fits */
+    if (!force2){
+      const comp = tryCompoundMeter(env, dur, pick);
+      if (comp) return comp;
+    }
     const gainOk = !!sp && (pick.score1 <= 1e-9 ? sp.score2 > 0 : (sp.gainRel >= TMO.GAIN_REL && sp.gainAbs >= TMO.GAIN_ABS));
     /* a short or quiet stage moves the song-wide average only a little (gainRel stays
        well under GAIN_REL), yet each side can clearly prefer its own tempo over the
@@ -4652,7 +4870,7 @@
   function analysisStatusText(secs){
     if (!secs || !secs.length) return '';
     if (secs.length === 1){
-      return '자동 분석 ' + fmtBpm(secs[0].bpm) + ' BPM · 첫 박 ' + Math.round(S.anchor * 1000) + ' ms — 다르면 아래에서 맞춰 주세요';
+      return '자동 분석 ' + bpmLabelText(secs[0].bpm, meterBeatsOf(secs[0])) + ' · 첫 박 ' + Math.round(S.anchor * 1000) + ' ms — 다르면 아래에서 맞춰 주세요';
     }
     const chain = secs.map(s => fmtBpm(s.bpm)).join(' → ');
     const trans = secs.slice(1).map(s => fmtTime(s.startSec)).join(' · ');
@@ -4669,7 +4887,7 @@
     S.activeSec = idx;
     S.bpm = S.sections[idx] ? S.sections[idx].bpm : round1(res.bpm);
     const mk = meterKeyOf(meterBeatsOf(S.sections[0]));
-    if (state.meter !== mk){ state.meter = mk; renderMeters(); }
+    if (state.meter !== mk){ state.meter = mk; renderMeters(); save('meter', state.meter); }
     save('song_bpm', S.sections[0].bpm);
     save('offset_ms', Math.round(S.anchor * 1000));
     ensureSongBeats(meterBeatsOf(S.sections[idx]));
@@ -5161,6 +5379,11 @@
       if (dbg.refined.tSnap2 !== undefined) out.refined.tSnap2 = dbg.refined.tSnap2;
     }
     if (dbg.triple) out.triple = dbg.triple;
+    if (dbg.compound){
+      const c = dbg.compound;
+      out.compound = { eighthBpm: c.eighthBpm, pulseBpm: c.pulseBpm, r0: c.r0, shift: c.shift,
+        mod3: c.mod3, mod6: c.mod6, mod4: c.mod4, mod2: c.mod2, sPulse: c.sPulse, sBase: c.sBase, winOk: c.winOk, winN: c.winN };
+    }
     if (Array.isArray(dbg.downbeat) && dbg.downbeat.length) out.downbeat = dbg.downbeat;
     const b = dbg.boundary || null;
     if (b){
@@ -5439,7 +5662,7 @@
     if (secs.length > 1){
       return '저장해 둔 곡을 불러왔어요 · ' + secs.length + '단계 (' + secs.map(s => fmtBpm(s.bpm)).join(' → ') + ' BPM) · 첫 박 ' + Math.round(S.anchor * 1000) + ' ms';
     }
-    return '저장해 둔 곡을 불러왔어요 · ' + fmtBpm(S.bpm) + ' BPM · 첫 박 ' + Math.round(S.anchor * 1000) + ' ms';
+    return '저장해 둔 곡을 불러왔어요 · ' + bpmLabelText(S.bpm, secs[0] ? meterBeatsOf(secs[0]) : beats()) + ' · 첫 박 ' + Math.round(S.anchor * 1000) + ' ms';
   }
 
   function restoreSongFromRecord(rec, lib, id){
@@ -6043,7 +6266,8 @@
     beatsEl.innerHTML = '';
     for (let i=0;i<n;i++){
       const d = document.createElement('div');
-      d.className = 'led' + (i===0 ? ' strong' : '');
+      const acc = accForMeter(n, i);
+      d.className = 'led' + (acc === 2 ? ' strong' : acc === 1 ? ' mid' : '');
       d.innerHTML = '<span>' + (i+1) + '</span>';
       beatsEl.appendChild(d);
     }
@@ -6218,7 +6442,8 @@
       const head = document.createElement('div');
       head.className = 'sec-edit-head';
       const hb = document.createElement('b');
-      hb.textContent = (i + 1) + '단계 · ' + fmtBpm(sec.bpm) + ' BPM' + (Math.abs(S.rate - 1) > 0.0005 ? ' (연습 ' + fmtBpm(sec.bpm * S.rate) + ')' : '');
+      const eh6 = meterBeatsOf(sec) === 6;
+      hb.textContent = (i + 1) + '단계 · ' + (eh6 ? ('♩.' + fmtBpm(sec.bpm / 3) + ' (♪' + fmtBpm(sec.bpm) + ') BPM') : (fmtBpm(sec.bpm) + ' BPM')) + (Math.abs(S.rate - 1) > 0.0005 ? ' (연습 ' + (eh6 ? ('♪' + fmtBpm(sec.bpm * S.rate)) : fmtBpm(sec.bpm * S.rate)) + ')' : '');
       const hs = document.createElement('span');
       hs.textContent = fmtTime(sec.startSec) + ' – ' + fmtTime(sec.endSec) + ' · ' + sec.bars + '마디';
       head.appendChild(hb); head.appendChild(hs);
