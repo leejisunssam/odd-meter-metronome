@@ -3525,13 +3525,21 @@
        model B — best split t: tempo bpm1 before t, bpm2 after t
      A split is kept only when the tempo change is >=12%, is not a plain 2x / 0.5x
      octave move, both parts are long enough, and the fit clearly improves over
-     model A. Automatic analysis therefore produces at most 2 stages. */
+     model A — or, for a short or quiet first stage that barely moves the song-wide
+     average, when each side clearly prefers its own tempo over the other side's
+     tempo on that side (local contrast). Automatic analysis therefore produces at
+     most 2 stages. */
   const TMO = {
     BPM_MIN: 60, BPM_MAX: 180, BPM_STEP: 0.1,
     MIN_SEC: 16.0, MIN_BARS: 8,
     DIFF_REL: 0.12,
     OCT_LO: 1.9, OCT_HI: 2.1, HALF_LO: 0.47, HALF_HI: 0.53,
     GAIN_REL: 0.12, GAIN_ABS: 0.012,
+    /* a short or quiet stage barely moves the song-wide gain (gainRel stays far below
+       GAIN_REL), so it is accepted when each side's own tempo beats the other side's
+       tempo on that side by these factors and the absolute gain is still positive */
+    GAIN_LOCAL_PRE: 2.5, GAIN_LOCAL_SUF: 3.0, GAIN_LOCAL_ABS: 0.006,
+    TRIPLET_TIE: 0.80,   // 3:2 (triplet) rival within this share of the best fold score = a tie, prior decides
     SCAN_STEP: 1.0,
     SNAP_WIN: 0.9
   };
@@ -3619,6 +3627,33 @@
     return sec >= TMO.MIN_BARS * 4 * (60 / bpm) - 1e-6;
   }
 
+  /* Triplet (3:2) ambiguity: a steady pulse train fits the same onsets at bpm b with
+     2 pulses per beat and at 1.5·b with 3 pulses per beat (or b/1.5). The fold score
+     cannot tell the two apart, and a tiny tempo/noise difference decides it. When the
+     rival is that close (>= TRIPLET_TIE of the winner's score), the candidate nearer
+     the usual beat range (the higher prior) is taken as the beat. */
+  function preferTempoByPrior(cands, nC, priors, scoreAt, iBest){
+    if (iBest < 0) return iBest;
+    const b0 = cands[iBest];
+    let best = iBest, bv = scoreAt(iBest);
+    for (const r of [1.5, 1 / 1.5]){
+      const target = b0 * r;
+      if (target < TMO.BPM_MIN || target > TMO.BPM_MAX) continue;
+      // the rival's peak can sit a step or two away from the exact 1.5x point (the 0.1 BPM
+      // scan lattice is coarse against a 16 s span), so take the best in a narrow window
+      const tol = Math.max(0.006 * target, 0.3);
+      let j = -1, jv = -1;
+      for (let ci = 0; ci < nC; ci++){
+        if (Math.abs(cands[ci] - target) > tol) continue;
+        const v = scoreAt(ci);
+        if (v > jv){ jv = v; j = ci; }
+      }
+      if (j < 0) continue;
+      if (jv >= TMO.TRIPLET_TIE * bv && priors[j] > priors[best]){ best = j; bv = jv; }
+    }
+    return best;
+  }
+
   function chooseTempoSplit(tab, dur, minSeg){
     const cands = tab.cands, nC = tab.nC, priors = tab.priors;
     const ckTimes = tab.ckTimes, nK = tab.nK, prefix = tab.prefix, suffix = tab.suffix, whole = tab.whole;
@@ -3637,6 +3672,10 @@
         if (q > v2){ v2 = q; i2 = ci; }
       }
       if (i1 < 0 || i2 < 0) continue;
+      i1 = preferTempoByPrior(cands, nC, priors, ci => prefix[ci * nK + k] * priors[ci], i1);
+      i2 = preferTempoByPrior(cands, nC, priors, ci => suffix[ci * nK + k] * priors[ci], i2);
+      v1 = prefix[i1 * nK + k] * priors[i1];
+      v2 = suffix[i2 * nK + k] * priors[i2];
       const b1 = cands[i1], b2 = cands[i2];
       const diffRel = Math.abs(b2 - b1) / Math.min(b1, b2);
       if (diffRel < TMO.DIFF_REL) continue;
@@ -3647,14 +3686,21 @@
       if (!tempoSegOk(t, b1, minSeg) || !tempoSegOk(dur - t, b2, minSeg)) continue;
       const nb1 = t * b1 / 60, nb2 = (dur - t) * b2 / 60;
       const comb = (nb1 * v1 + nb2 * v2) / Math.max(1e-9, nb1 + nb2);
-      if (!best || comb > best.comb) best = { t, b1, b2, comb, v1, v2 };
+      if (!best || comb > best.comb){
+        // how decisively each side prefers its own tempo over the other side's tempo
+        const vPreB2 = prefix[i2 * nK + k] * priors[i2];
+        const vSufB1 = suffix[i1 * nK + k] * priors[i1];
+        best = { t, b1, b2, comb, v1, v2,
+          locPre: v1 / Math.max(1e-6, vPreB2), locSuf: v2 / Math.max(1e-6, vSufB1) };
+      }
     }
     return {
       bpm0: cands[c0], score1: s1, wholeRaw: whole[c0],
       split: best ? {
         t: best.t, b1: best.b1, b2: best.b2, score2: best.comb,
         gainRel: s1 > 1e-9 ? (best.comb - s1) / s1 : (best.comb > 0 ? 1 : 0),
-        gainAbs: best.comb - s1
+        gainAbs: best.comb - s1,
+        locPre: best.locPre, locSuf: best.locSuf
       } : null
     };
   }
@@ -4094,9 +4140,14 @@
     const pick = chooseTempoSplit(tab, dur, minSeg);
     const sp = pick.split;
     const gainOk = !!sp && (pick.score1 <= 1e-9 ? sp.score2 > 0 : (sp.gainRel >= TMO.GAIN_REL && sp.gainAbs >= TMO.GAIN_ABS));
+    /* a short or quiet stage moves the song-wide average only a little (gainRel stays
+       well under GAIN_REL), yet each side can clearly prefer its own tempo over the
+       other side's tempo on that side: accept it on that local contrast */
+    const localOk = !!sp && sp.locPre >= TMO.GAIN_LOCAL_PRE && sp.locSuf >= TMO.GAIN_LOCAL_SUF
+      && sp.gainAbs >= TMO.GAIN_LOCAL_ABS;
     const defMeter = beats();
     const dbg = { bpm0: pick.bpm0, score1: pick.score1, wholeRaw: pick.wholeRaw, split: sp, mode: 'single' };
-    if (!sp || !(gainOk || force2)){
+    if (!sp || !(gainOk || localOk || force2)){
       let g = refineGrid(env, 0, dur, pick.bpm0, dur, 400);
       if (!g) g = { T: 60 / pick.bpm0, ph: 0, score: 0 };
       const bpm = round1(60 / g.T);
@@ -4145,7 +4196,7 @@
     const sec2 = { id: 'sec2', bpm: bpm2, meter: defMeter, startSec: tSnap, endSec: round3(dur), bars: 1 };
     sec1.bars = sectionBars(sec1, 0, anchor);
     sec2.bars = sectionBars(sec2, 1, anchor);
-    dbg.mode = force2 && !gainOk ? 'split-forced' : 'split';
+    dbg.mode = force2 && !gainOk && !localOk ? 'split-forced' : 'split';
     dbg.refined = { bpm1, bpm2, tSnap, anchor, bars1: sec1.bars };
     dbg.boundary = boundary;
     return { bpm: bpm1, offset: anchor, sections: [sec1, sec2], debug: dbg };
