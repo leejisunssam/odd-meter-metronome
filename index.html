@@ -3765,8 +3765,11 @@
     BAR_MULT4_BONUS: 0.06,       // small change-point bonus for a 4-bar multiple (never a hard lock)
     PROBE: 0.65,                 // half-width (s) of the before/after probe windows at a bar line
     PROBE_GAP: 0.06,             // gap (s) between a probe and the bar line
-    S2_SNAP_FRAC: 0.30,          // stage-2 grid point must lie within 0.30 beat of the line
-    S2_ONSET_MIN: 0.30           // stage-2 onset support needed to snap (fraction of typical beat)
+    S2_SNAP_FRAC: 0.42,          // stage-2 grid point must lie within 0.42 beat of the line
+    S2_ONSET_MIN: 0.30,          // stage-2 onset support needed to snap (fraction of typical beat)
+    WALK_ST1_RUN: 3,             // consecutive clear stage-1 windows (~1.5 s) = a real stage-1 stretch
+    CP_FALLBACK_NEAR: 0.5,       // CP-fallback bar line must sit within this many stage-1 beats of tEst
+    AFTER_C2_MIN: 0.10           // after-probe must show at least this share of c2Ref (a silent probe is no evidence)
   };
 
   function agcOnsetEnv(env){
@@ -3932,12 +3935,31 @@
       if (stage2Clear(scores[i])){ i2 = i; break; }
     }
     if (i2 < 0) return null;
-    // 2) backward walk while bpm1 is not clearly winning (bpm2 dominates or the
-    //    stage-1 rhythm is already broken)
-    let j = i2;
-    while (j > 0 && !stage1Clear(scores[j - 1])) j--;
-    if (j <= 0) return null;               // no clear stage-1 window seen → don't guess
-    const tEst = (scores[j - 1].t + scores[j].t) / 2;
+    // 2) backward walk over the dominance series. A single window that happens to
+    //    agree with the old grid (a coincidental alignment of the two beat lattices,
+    //    a vocal line, a fill) must not stop the walk: only a *sustained* stage-1
+    //    stretch (WALK_ST1_RUN consecutive clear stage-1 windows ≈ 1.5 s) marks the
+    //    previous section, and silent/breakdown windows stay neutral. Walking back
+    //    from the confirmed stage-2 window we stop at the first sustained stage-1
+    //    stretch — the boundary is the first place where the new tempo takes over
+    //    for good, not a later bar several bars into the new tempo. If the window
+    //    shows no sustained stage-1 stretch at all, the new tempo already dominates
+    //    from the earliest window we can see.
+    let runEnd = -1;
+    for (let i = i2 - 1; i >= 0; ){
+      if (!stage1Clear(scores[i])){ i--; continue; }
+      let s0 = i; while (s0 > 0 && stage1Clear(scores[s0 - 1])) s0--;
+      if ((i - s0 + 1) >= TMR.WALK_ST1_RUN){ runEnd = i; break; }
+      i = s0 - 1;
+    }
+    let j, tEst;
+    if (runEnd >= 0 && runEnd + 1 < scores.length){
+      j = runEnd + 1;
+      tEst = (scores[j - 1].t + scores[j].t) / 2;
+    } else {
+      j = 0;
+      tEst = scores[0].t;                  // stage 2 dominates from the window start
+    }
 
     // 3) 2-segment change-point cost over stage-1 bar boundaries in [tC−16s, tC+4s]:
     //    before the line stage 1 should win (d > 0), after it stage 2 (d < 0).
@@ -3975,7 +3997,8 @@
       const beforeOk = isStage1(bef.c1, bef.c2) || dbef >= TMR.DOM_D1;
       // after the bar line stage 2 must clearly take over (or the stage-1 rhythm
       // must clearly be broken) — a window that merely mixes half of each is not enough
-      const afterOk = !isStage1(aft.c1, aft.c2) && (aft.c2 >= 1.12 * aft.c1 || aft.c1 <= TMR.REF1 * c1Ref);
+      const afterOk = !isStage1(aft.c1, aft.c2) && (aft.c2 >= 1.12 * aft.c1 || aft.c1 <= TMR.REF1 * c1Ref)
+        && aft.c2 >= TMR.AFTER_C2_MIN * c2Ref;   // a silent probe (breakdown right after the line) is no evidence
       // stronger evidence for a relaxed bar line: dominance clearly for bpm2 and c2 ahead of c1 by 20%
       const afterStrong = daft <= -0.5 && aft.c2 >= 1.2 * aft.c1;
       const fit = (beforeOk && afterOk) ? 0 : ((beforeOk && afterStrong) || beforeOk || afterOk) ? 1 : 2;
@@ -3984,20 +4007,31 @@
     }
     const byRank = (a, b) => b.rank - a.rank;
     let best = cands.filter(c => c.fit === 0).sort(byRank)[0] || null;
+    let via = best ? 'probe' : null;
     if (!best){
       const c1 = cands.filter(c => c.fit === 1 && c.beforeOk && c.afterStrong).sort(byRank)[0] || null;
-      if (c1 && c1.cp.cost >= TMR.CP_MIN && c1.cp.sum1 > 0 && c1.cp.sum2 > 0) best = c1;
+      if (c1 && c1.cp.cost >= TMR.CP_MIN && c1.cp.sum1 > 0 && c1.cp.sum2 > 0){ best = c1; via = 'probe-relaxed'; }
     }
     if (!best){
       const c2 = cands.filter(c => c.fit === 2 && c.beforeOk && c.afterStrong).sort(byRank)[0] || null;
-      if (c2 && c2.cp.cost >= TMR.CP_MIN2 && c2.cp.sum1 > 0 && c2.cp.sum2 > 0) best = c2;
+      if (c2 && c2.cp.cost >= TMR.CP_MIN2 && c2.cp.sum1 > 0 && c2.cp.sum2 > 0){ best = c2; via = 'probe-relaxed'; }
+    }
+    if (!best){
+      // no bar line passed the short before/after probes (e.g. the last bar before the
+      // change is quiet or the first bar after it is a build-up): fall back to the
+      // 2-segment change-point winner computed over the whole dominance series — only
+      // when it sits on the sustained onset (within half a stage-1 beat) and both sides
+      // contribute positive evidence, so a spurious far-away bar line can never win.
+      const near = cands.filter(c => Math.abs(c.tb - tEst) <= TMR.CP_FALLBACK_NEAR * g1.T && c.cp.cost >= TMR.CP_MIN && c.cp.sum1 > 0 && c.cp.sum2 > 0
+        && (c.afterOk || c.afterStrong)).sort(byRank);
+      if (near.length){ best = near[0]; via = 'cp'; }
     }
     let tSnap, tBar = null, barK = null, s2Snap = false, used;
     if (best){
       // 4) snap to the stage-2 beat/downbeat onset near the bar line when present
       tBar = round3(best.tb); barK = best.k; tSnap = best.tb; used = 'bar';
       const ts2 = snapStage2Onset(env, g2, best.tb, dur);
-      if (ts2 !== null && Math.abs(ts2 - best.tb) <= 0.12){ tSnap = ts2; s2Snap = true; }
+      if (ts2 !== null && Math.abs(ts2 - best.tb) <= Math.max(0.12, TMR.S2_SNAP_FRAC * g2.T)){ tSnap = ts2; s2Snap = true; }
     } else {
       // no supporting bar line on the stage-1 grid (e.g. the anchor sits off
       // the phrase downbeat): finish on the stage-2 beat onset nearest the signal
@@ -4008,7 +4042,7 @@
     }
     return {
       tCoarse: tC, tEst: round3(tEst), tBar, barIndex: barK, tSnap: round3(tSnap),
-      used, s2Snap, c1Ref, c2Ref, a1Ref, a2Ref, acW, scores,
+      used, s2Snap, via, c1Ref, c2Ref, a1Ref, a2Ref, acW, scores,
       cands: best ? { k: best.k, tb: round3(best.tb), fit: best.fit, beforeOk: best.beforeOk, afterOk: best.afterOk,
         c1b: round2(best.bef.c1), c2b: round2(best.bef.c2), c1a: round2(best.aft.c1), c2a: round2(best.aft.c2),
         cp: round3(best.cp.cost), db: round2(best.dbef), da: round2(best.daft), nCand: cands.length } : null
@@ -4046,7 +4080,7 @@
     if (refB && refB.tSnap > 1.0 && refB.tSnap < dur - 1.0){
       tSnap = round3(refB.tSnap);
       boundary = {
-        from: 'refined', used: refB.used, tCoarse: refB.tCoarse, tEst: refB.tEst, tBar: refB.tBar, barIndex: refB.barIndex,
+        from: 'refined', used: refB.used, via: refB.via, tCoarse: refB.tCoarse, tEst: refB.tEst, tBar: refB.tBar, barIndex: refB.barIndex,
         tSnap: round3(tSnap), s2Snap: refB.s2Snap, c1Ref: refB.c1Ref, c2Ref: refB.c2Ref,
         a1Ref: refB.a1Ref, a2Ref: refB.a2Ref, acW: refB.acW, cand: refB.cands,
         trace: refB.scores.map(s => [s.t, Math.round(s.c1 * 100) / 100, Math.round(s.c2 * 100) / 100])
@@ -4613,6 +4647,7 @@
       out.c1Ref = (b.c1Ref !== undefined) ? round2(b.c1Ref) : null;
       out.c2Ref = (b.c2Ref !== undefined) ? round2(b.c2Ref) : null;
       out.used = b.used || null;
+      if (b.via) out.via = b.via;
       out.s2Snap = !!b.s2Snap;
       if (b.cand) out.cand = b.cand;
       if (Array.isArray(b.trace)){
