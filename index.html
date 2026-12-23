@@ -3769,7 +3769,9 @@
     S2_ONSET_MIN: 0.30,          // stage-2 onset support needed to snap (fraction of typical beat)
     WALK_ST1_RUN: 3,             // consecutive clear stage-1 windows (~1.5 s) = a real stage-1 stretch
     CP_FALLBACK_NEAR: 0.5,       // CP-fallback bar line must sit within this many stage-1 beats of tEst
-    AFTER_C2_MIN: 0.10           // after-probe must show at least this share of c2Ref (a silent probe is no evidence)
+    AFTER_C2_MIN: 0.10,          // after-probe must show at least this share of c2Ref (a silent probe is no evidence)
+    DOWNBEAT_COINC: 0.12,        // shared downbeat: stage-1 bar line within this many stage-2 beats of a stage-2 beat
+    DOWNBEAT_STRONG: 1.5         // onset at the shared downbeat must be this many times the ongoing stage-2 beat support
   };
 
   function agcOnsetEnv(env){
@@ -4025,6 +4027,43 @@
       const near = cands.filter(c => Math.abs(c.tb - tEst) <= TMR.CP_FALLBACK_NEAR * g1.T && c.cp.cost >= TMR.CP_MIN && c.cp.sum1 > 0 && c.cp.sum2 > 0
         && (c.afterOk || c.afterStrong)).sort(byRank);
       if (near.length){ best = near[0]; via = 'cp'; }
+    }
+    if (!best){
+      // 3c) shared-downbeat rule: a section change usually starts on a downbeat that BOTH
+      //     grids share — the old grid's bar line sits almost on a beat of the new grid
+      //     (the new section begins exactly one bar later) and that hit is markedly louder
+      //     than the ongoing beat (kick/crash). Dense fills right after such a downbeat
+      //     flatten the short before/after probes (they see no phase contrast at all), and
+      //     the coincident hit can even keep the old grid's contrast alive for a window
+      //     longer — which pushes tEst several beats late. So when no bar line passed the
+      //     probes, accept the bar line whose nearest stage-2 beat is (nearly) on it, whose
+      //     onset is at least DOWNBEAT_STRONG× the median stage-2 beat in the search window,
+      //     and which has positive change-point evidence on both sides.
+      const supAt = (t, w) => onsetSupport(env.onset, env.frames, env.hopSec, t, w);
+      const g2lo = Math.max(0, tC - TMR.CP_BACK), g2hi = Math.min(dur, tC + TMR.CP_FWD);
+      const g2beats = [];
+      for (let n = Math.ceil((g2lo - g2.ph) / g2.T); n <= Math.floor((g2hi - g2.ph) / g2.T); n++){
+        const tt = g2.ph + n * g2.T;
+        if (tt > 0.2 && tt < dur - 0.2) g2beats.push(supAt(tt, 0.06));
+      }
+      const g2Ref = g2beats.length ? medianOf(g2beats) : 0;
+      const shared = [];
+      if (g2Ref > 0){
+        for (const c of cands){
+          const n2 = Math.round((c.tb - g2.ph) / g2.T);
+          const tg = g2.ph + n2 * g2.T;
+          if (Math.abs(tg - c.tb) > TMR.DOWNBEAT_COINC * g2.T) continue;
+          if (tg < 0.2 || tg > dur - 0.2) continue;
+          if (!(c.cp.cost >= TMR.CP_MIN && c.cp.sum1 > 0 && c.cp.sum2 > 0)) continue;
+          const sup = supAt(tg, 0.06);
+          if (sup < TMR.DOWNBEAT_STRONG * g2Ref) continue;
+          shared.push({ c, ratio: sup / g2Ref });
+        }
+      }
+      if (shared.length){
+        shared.sort((a, b) => b.ratio - a.ratio || b.c.cp.cost - a.c.cp.cost);
+        best = shared[0].c; via = 'downbeat';
+      }
     }
     let tSnap, tBar = null, barK = null, s2Snap = false, used;
     if (best){
